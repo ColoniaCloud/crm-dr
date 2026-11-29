@@ -3169,3 +3169,98 @@ model DistributorInvite {
   @@index([createdAt])
   @@map("distributor_invites")
 }
+
+// ─── Vigía de licitaciones (solo SUPERADMIN, ver src/lib/tenders/) ────────────
+
+/// Configuración de la búsqueda de licitaciones. Una sola fila, id "default".
+/// `nextRunAt` la fija el código (cada `intervalDays`, corrida al lunes si cae
+/// en fin de semana); el cron solo pregunta si ya llegó.
+model TenderWatchConfig {
+  id            String    @id @default("default")
+  enabled       Boolean   @default(true)
+  intervalDays  Int       @default(4)
+  /// Códigos de jurisdicción a revisar (NACION, MZA, RN…; ver jurisdictions.ts).
+  jurisdictions Json
+  /// Palabras extra que también cuentan como "puede ser de láminas".
+  extraTerms    Json?
+  /// Además de la campanita, avisar por mail a los SUPERADMIN cuando aparece algo abierto.
+  notifyByEmail Boolean   @default(false)
+  nextRunAt     DateTime?
+  lastRunAt     DateTime?
+  updatedById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("tender_watch_config")
+}
+
+/// Cada pasada de la búsqueda, programada o manual.
+model TenderRun {
+  id            String    @id @default(cuid())
+  /// SCHEDULED | MANUAL
+  trigger       String    @db.VarChar(16)
+  /// RUNNING | DONE | FAILED
+  status        String    @db.VarChar(16)
+  jurisdictions Json
+  /// Procesos leídos de los portales, antes de cualquier filtro.
+  scanned       Int       @default(0)
+  /// Los que pasaron el filtro de palabras y se le mostraron a la IA (o ya estaban).
+  candidates    Int       @default(0)
+  created       Int       @default(0)
+  updated       Int       @default(0)
+  /// Resultado por fuente: [{ code, ok, scanned, error? }]
+  sources       Json?
+  error         String?   @db.Text
+  startedById   String?
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+
+  @@index([startedAt])
+  @@map("tender_runs")
+}
+
+/// Un proceso de compra pública que puede ser de láminas.
+model TenderOpportunity {
+  id                String    @id @default(cuid())
+  /// Jurisdicción del portal donde se encontró (NACION, MZA…).
+  jurisdiction      String    @db.VarChar(16)
+  processNumber     String    @db.VarChar(80)
+  expediente        String?   @db.VarChar(120)
+  title             String    @db.Text
+  processType       String?   @db.VarChar(120)
+  /// Unidad ejecutora / organismo que compra.
+  buyer             String?   @db.VarChar(255)
+  buyerGroup        String?   @db.VarChar(255)
+  /// Provincia donde está el organismo, si se sabe (para los nacionales la deduce la IA).
+  province          String?   @db.VarChar(40)
+  place             String?   @db.VarChar(255)
+  openingAt         DateTime?
+  /// Estado tal como lo muestra el portal.
+  statusRaw         String?   @db.VarChar(80)
+  /// OPEN | EVALUATION | AWARDED | CANCELLED (ver status.ts)
+  status            String    @db.VarChar(16)
+  statusChangedAt   DateTime?
+  url               String?   @db.Text
+  /// HIGH | MAYBE | NO — lo decide la IA sobre el nombre del proceso.
+  relevance         String    @db.VarChar(8)
+  /// SEGURIDAD | CONTROL_SOLAR | ESMERILADO | VEHICULAR | OBRA | OTRO
+  category          String?   @db.VarChar(20)
+  aiNote            String?   @db.Text
+  participantsCount Int?
+  offersCount       Int?
+  /// [{ supplier, cuit, amount, currency, ocNumber }]
+  awards            Json?
+  detailFetchedAt   DateTime?
+  /// Lo descartó un usuario: no vuelve a aparecer en la lista ni en los avisos.
+  dismissed         Boolean   @default(false)
+  notes             String?   @db.Text
+  firstSeenAt       DateTime  @default(now())
+  lastSeenAt        DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([jurisdiction, processNumber])
+  @@index([status, openingAt])
+  @@index([relevance])
+  @@index([firstSeenAt])
+  @@map("tender_opportunities")
+}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { canSeeTenders } from "@/lib/tenders/access";
 import {
   LayoutDashboard,
   UserPlus,
@@ -32,6 +33,7 @@ import {
   ShieldCheck,
   Assistant,
   Wallet,
+  Gavel,
 } from "@/components/icons";
 import {
   Sidebar,
@@ -240,6 +242,10 @@ export function AppSidebar() {
                 {/* Control de gastos: solo SUPERADMIN (canSeeExpenses en money-visibility.ts). */}
                 {userRole === "SUPERADMIN" && (
                   <NavLink item={{ label: "Control de gastos", href: "/expenses", icon: Wallet }} />
+                )}
+                {/* Licitaciones: solo SUPERADMIN (canSeeTenders en src/lib/tenders/access.ts). */}
+                {canSeeTenders(userRole) && (
+                  <NavLink item={{ label: "Licitaciones", href: "/licitaciones", icon: Gavel }} />
                 )}
               </SidebarMenu>
             </SidebarGroupContent>
