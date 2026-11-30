@@ -35,6 +35,7 @@ import { useCurrency } from "@/contexts/currency-context";
 import { SECTOR_COLORS } from "@/lib/design-tokens";
 import { ClientCreateDialog } from "@/components/clients/client-create-dialog";
 import { WhatsAppTrigger } from "@/components/whatsapp/contact/whatsapp-contact";
+import { ContactMobileCard } from "@/components/contacts/contact-mobile-card";
 import { contactWhatsappRaw } from "@/lib/whatsapp/phone";
 import { cn } from "@/lib/utils";
 import {
@@ -917,13 +918,18 @@ export default function ClientsPage() {
               {visibleClients.map((client) => {
                 const waRaw = contactWhatsappRaw(client);
                 const waNum = waRaw ? normalizeWhatsApp(waRaw) : null;
+                const clientName = client.company || `${client.firstName} ${client.lastName}`.trim();
                 return (
-                  <div key={client.id} className="flex items-start gap-3 rounded-lg border px-3 py-2.5">
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <p className="font-medium text-sm truncate">
-                        <span className="font-mono text-[10px] text-muted-foreground mr-1.5">C-{String(client.leadNumber).padStart(4, "0")}</span>
-                        {client.company || "-"}
-                      </p>
+                  <ContactMobileCard
+                    key={client.id}
+                    href={`/clients/${client.id}`}
+                    code={`C-${String(client.leadNumber).padStart(4, "0")}`}
+                    title={client.company || "-"}
+                    phone={client.phone}
+                    whatsapp={waNum ? { number: waRaw!, name: clientName, contactId: client.id } : null}
+                    onEmail={client.email ? () => { setEmailClient(client); setEmailForm({ subject: "", body: "" }); setEmailResult(null); } : null}
+                    visitHref={`/clients/${client.id}?accion=visita`}
+                  >
                       <div className="flex flex-wrap items-center gap-1">
                         {client.sector && (
                           <Badge className={`text-[10px] px-1.5 py-0 font-medium border-0 ${SECTOR_COLORS[client.sector] ?? "bg-zinc-100 text-zinc-700"}`}>
@@ -944,28 +950,7 @@ export default function ClientsPage() {
                           <span className="font-medium text-destructive">Saldo: {formatCurrency(client.balance)}</span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2 pt-0.5">
-                        {client.phone && (
-                          <a href={`tel:${client.phone}`} className="text-xs text-muted-foreground hover:text-foreground">{client.phone}</a>
-                        )}
-                        {waNum && (
-                          <WhatsAppTrigger contactId={client.id} number={waRaw!} name={client.company || `${client.firstName} ${client.lastName}`.trim()} className="text-[#25d366]" title="WhatsApp">
-                            <WhatsAppIcon size={14} />
-                          </WhatsAppTrigger>
-                        )}
-                        {client.email && (
-                          <button onClick={() => { setEmailClient(client); setEmailForm({ subject: "", body: "" }); setEmailResult(null); }} className="text-primary" title="Email">
-                            <Mail size={14} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <Link href={`/clients/${client.id}`}>
-                      <Button size="icon" className="h-8 w-8 shrink-0 bg-secondary text-secondary-foreground shadow-md hover:bg-secondary/80 active:shadow-none active:translate-y-px transition-all border border-border" aria-label="Ver cliente">
-                        <ChevronRight className="h-4 w-4" />
-                      </Button>
-                    </Link>
-                  </div>
+                  </ContactMobileCard>
                 );
               })}
             </div>

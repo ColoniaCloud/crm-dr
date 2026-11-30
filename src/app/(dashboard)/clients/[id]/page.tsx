@@ -149,6 +149,14 @@ export default function ClientDetailPage() {
   const [error, setError] = useState("");
   const [users, setUsers] = useState<Array<{ id: string; name: string }>>([]);
   const [visitDialogOpen, setVisitDialogOpen] = useState(false);
+  // "Visita" desde la tarjeta de la lista del celular: llega con ?accion=visita.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("accion") !== "visita") return;
+    setVisitDialogOpen(true);
+    url.searchParams.delete("accion");
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, []);
   const [subclientDialogOpen, setSubclientDialogOpen] = useState(false);
   const [callDialogOpen, setCallDialogOpen] = useState(false);
   const [visitSaving, setVisitSaving] = useState(false);

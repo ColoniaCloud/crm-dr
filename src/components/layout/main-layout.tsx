@@ -60,7 +60,9 @@ export function MainLayout({ children, title }: MainLayoutProps) {
         <AppSidebar />
         <SidebarInset>
           <PWAInstallBanner />
-          <header className="sticky top-0 z-50 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 backdrop-blur-sm px-4">
+          {/* Safe areas: instalada como app en iPhone (viewport-fit=cover + barra de estado
+              translúcida), sin esto el header queda debajo de la hora y la muesca. */}
+          <header className="sticky top-0 z-50 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b bg-background/95 backdrop-blur-sm pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
             <SidebarTrigger className="-ml-1 size-11 sm:size-7" />
             <Separator orientation="vertical" className="mx-2 h-4" />
             <PageHeading pathname={pathname} override={title} />
@@ -93,7 +95,7 @@ export function MainLayout({ children, title }: MainLayoutProps) {
             )}
             <UserMenu />
           </header>
-          <div className="flex flex-1 flex-col p-3 sm:p-6">
+          <div className="flex flex-1 flex-col p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             {children}
           </div>
 

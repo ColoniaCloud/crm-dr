@@ -38,6 +38,7 @@ import {
 import { SoporteModal } from "@/components/soporte-modal";
 import { AR_PROVINCES, AR_CITIES } from "@/lib/argentina-geo";
 import { WhatsAppTrigger } from "@/components/whatsapp/contact/whatsapp-contact";
+import { ContactMobileCard } from "@/components/contacts/contact-mobile-card";
 import { contactWhatsappRaw } from "@/lib/whatsapp/phone";
 import { SearchableSelect } from "@/components/searchable-select";
 import { cn } from "@/lib/utils";
@@ -1237,13 +1238,17 @@ export default function LeadsPage() {
                   const waRaw = contactWhatsappRaw(lead);
                   const waNum = waRaw ? normalizeWhatsApp(waRaw) : null;
                   return (
-                    <div key={lead.id} className="flex items-start gap-3 rounded-lg border px-3 py-2.5">
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <p className="font-medium text-sm truncate">
-                          <span className="font-mono text-[10px] text-muted-foreground mr-1.5">L-{String(lead.leadNumber).padStart(4, "0")}</span>
-                          {displayName}
-                        </p>
-                        {subName && <p className="text-xs text-muted-foreground truncate">{subName}</p>}
+                    <ContactMobileCard
+                      key={lead.id}
+                      href={`/leads/${lead.id}`}
+                      code={`L-${String(lead.leadNumber).padStart(4, "0")}`}
+                      title={displayName}
+                      subtitle={subName}
+                      phone={lead.phone}
+                      whatsapp={waNum ? { number: waRaw!, name: displayName, contactId: lead.id } : null}
+                      onEmail={lead.email ? () => { setEmailLead(lead); setEmailForm({ subject: "", body: "" }); setEmailResult(null); } : null}
+                      visitHref={`/leads/${lead.id}?accion=visita`}
+                    >
                         <div className="flex flex-wrap items-center gap-1">
                           {lead.sector && (
                             <Badge variant="outline" className="text-[10px] px-1.5 py-0">
@@ -1268,28 +1273,7 @@ export default function LeadsPage() {
                             ))}
                           </div>
                         )}
-                        <div className="flex items-center gap-2 pt-0.5">
-                          {lead.phone && (
-                            <a href={`tel:${lead.phone}`} className="text-xs text-muted-foreground hover:text-foreground">{lead.phone}</a>
-                          )}
-                          {waNum && (
-                            <WhatsAppTrigger contactId={lead.id} number={waRaw!} name={lead.company || `${lead.firstName} ${lead.lastName}`.trim()} className="text-[#25d366] hover:text-[#25d366]/80" title="WhatsApp">
-                              <WhatsAppIcon size={14} />
-                            </WhatsAppTrigger>
-                          )}
-                          {lead.email && (
-                            <button onClick={() => { setEmailLead(lead); setEmailForm({ subject: "", body: "" }); setEmailResult(null); }} className="text-primary" title="Email">
-                              <Mail size={14} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <Link href={`/leads/${lead.id}`}>
-                        <Button size="icon" className="h-8 w-8 shrink-0 bg-secondary text-secondary-foreground shadow-md hover:bg-secondary/80 active:shadow-none active:translate-y-px transition-all border border-border" aria-label="Ver lead">
-                          <ChevronRight className="h-4 w-4" />
-                        </Button>
-                      </Link>
-                    </div>
+                    </ContactMobileCard>
                   );
                 })}
               </div>
