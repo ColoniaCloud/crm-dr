@@ -16,6 +16,7 @@ import { downloadQuotePDF, getQuotePDFBase64 } from "@/components/quote-pdf";
 import type { QuotePDFData } from "@/components/quote-pdf";
 import { ContactSearchSelect, ProductSearchSelect } from "@/components/contact-search-select";
 import Link from "next/link";
+import { useAccion } from "@/hooks/use-accion";
 
 interface Quote {
   id: string;
@@ -73,6 +74,7 @@ function QuotesPageInner() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(!!searchParams.get("contactId"));
+  useAccion("nuevo", () => setShowForm(true));
   const [form, setForm] = useState({
     contactId: searchParams.get("contactId") || "",
     items: [{ productId: "", quantity: 1, unitPrice: 0, discount: 0, discountType: "FIXED" as "FIXED" | "PERCENT" }] as Array<{ productId: string; quantity: number; unitPrice: number; discount: number; discountType: "FIXED" | "PERCENT" }>,

@@ -24,6 +24,7 @@ import {
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
 import { CallDialog } from "@/components/call-dialog";
+import { useAccion } from "@/hooks/use-accion";
 import { ContactadoModal } from "@/components/contactado-modal";
 import { WhatsappTemplateTags } from "@/components/whatsapp/contact/whatsapp-template-tags";
 import { UserSearchSelect } from "@/components/user-search-select";
@@ -148,15 +149,10 @@ export default function LeadDetailPage() {
   const [error, setError] = useState("");
   const [users, setUsers] = useState<Array<{ id: string; name: string; email: string; role: string }>>([]);
   const [visitDialogOpen, setVisitDialogOpen] = useState(false);
-  // "Visita" desde la tarjeta de la lista del celular: llega con ?accion=visita.
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("accion") !== "visita") return;
-    setVisitDialogOpen(true);
-    url.searchParams.delete("accion");
-    window.history.replaceState(null, "", url.pathname + url.search);
-  }, []);
   const [callDialogOpen, setCallDialogOpen] = useState(false);
+  // Desde la tarjeta del celular o el + de la barra de abajo (?accion=visita|llamada).
+  useAccion("visita", () => setVisitDialogOpen(true));
+  useAccion("llamada", () => setCallDialogOpen(true));
   const [contactadoOpen, setContactadoOpen] = useState(false);
 
   // Convert lead to client

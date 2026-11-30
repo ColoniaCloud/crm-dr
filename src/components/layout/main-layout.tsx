@@ -14,6 +14,7 @@ import { NotificationBell } from "@/components/layout/notification-bell";
 import { ReleaseNotice } from "@/components/layout/release-notice";
 import { GlobalSearch } from "@/components/layout/global-search";
 import { CurrencyToggle } from "@/components/layout/currency-toggle";
+import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { CurrencyProvider } from "@/contexts/currency-context";
 import {
   PWAInstallProvider,
@@ -95,9 +96,12 @@ export function MainLayout({ children, title }: MainLayoutProps) {
             )}
             <UserMenu />
           </header>
-          <div className="flex flex-1 flex-col p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+          {/* Abajo deja lugar para la barra del celular (h-16 + safe area), que en md desaparece. */}
+          <div className="flex flex-1 flex-col p-3 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             {children}
           </div>
+
+          {status === "authenticated" && <MobileBottomNav />}
 
           <PWAInstallModal />
           <ReleaseNotice />

@@ -39,6 +39,7 @@ import { SoporteModal } from "@/components/soporte-modal";
 import { AR_PROVINCES, AR_CITIES } from "@/lib/argentina-geo";
 import { WhatsAppTrigger } from "@/components/whatsapp/contact/whatsapp-contact";
 import { ContactMobileCard } from "@/components/contacts/contact-mobile-card";
+import { useAccion } from "@/hooks/use-accion";
 import { contactWhatsappRaw } from "@/lib/whatsapp/phone";
 import { SearchableSelect } from "@/components/searchable-select";
 import { cn } from "@/lib/utils";
@@ -225,6 +226,7 @@ export default function LeadsPage() {
 
   // Modals
   const [dialogOpen, setDialogOpen] = useState(false);
+  useAccion("nuevo", () => setDialogOpen(true));
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
     firstName: "", lastName: "", company: "", sector: "",

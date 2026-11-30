@@ -36,6 +36,7 @@ import { SECTOR_COLORS } from "@/lib/design-tokens";
 import { ClientCreateDialog } from "@/components/clients/client-create-dialog";
 import { WhatsAppTrigger } from "@/components/whatsapp/contact/whatsapp-contact";
 import { ContactMobileCard } from "@/components/contacts/contact-mobile-card";
+import { useAccion } from "@/hooks/use-accion";
 import { contactWhatsappRaw } from "@/lib/whatsapp/phone";
 import { cn } from "@/lib/utils";
 import {
@@ -162,6 +163,7 @@ export default function ClientsPage() {
 
   // Modals
   const [dialogOpen, setDialogOpen] = useState(false);
+  useAccion("nuevo", () => setDialogOpen(true));
 
   const [mapClient, setMapClient] = useState<Client | null>(null);
 

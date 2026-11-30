@@ -24,6 +24,7 @@ import {
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
 import { CallDialog } from "@/components/call-dialog";
+import { useAccion } from "@/hooks/use-accion";
 import { DateTimePicker } from "@/components/ui/date-picker";
 import { UserSearchSelect } from "@/components/user-search-select";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -149,16 +150,11 @@ export default function ClientDetailPage() {
   const [error, setError] = useState("");
   const [users, setUsers] = useState<Array<{ id: string; name: string }>>([]);
   const [visitDialogOpen, setVisitDialogOpen] = useState(false);
-  // "Visita" desde la tarjeta de la lista del celular: llega con ?accion=visita.
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("accion") !== "visita") return;
-    setVisitDialogOpen(true);
-    url.searchParams.delete("accion");
-    window.history.replaceState(null, "", url.pathname + url.search);
-  }, []);
   const [subclientDialogOpen, setSubclientDialogOpen] = useState(false);
   const [callDialogOpen, setCallDialogOpen] = useState(false);
+  // Desde la tarjeta del celular o el + de la barra de abajo (?accion=visita|llamada).
+  useAccion("visita", () => setVisitDialogOpen(true));
+  useAccion("llamada", () => setCallDialogOpen(true));
   const [visitSaving, setVisitSaving] = useState(false);
   const [visitForm, setVisitForm] = useState({ assignedToId: "", scheduledDate: "", notes: "" });
 
