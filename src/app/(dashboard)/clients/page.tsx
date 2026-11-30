@@ -934,7 +934,7 @@ export default function ClientsPage() {
                   >
                       <div className="flex flex-wrap items-center gap-1">
                         {client.sector && (
-                          <Badge className={`text-[10px] px-1.5 py-0 font-medium border-0 ${SECTOR_COLORS[client.sector] ?? "bg-zinc-100 text-zinc-700"}`}>
+                          <Badge className={`text-xs px-1.5 py-0 font-medium border-0 ${SECTOR_COLORS[client.sector] ?? "bg-zinc-100 text-zinc-700"}`}>
                             {sectorLabel[client.sector] ?? client.sector}
                           </Badge>
                         )}

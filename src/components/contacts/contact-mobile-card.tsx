@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { CalendarDays, ChevronRight, Mail, Phone } from "@/components/icons";
 import { WhatsAppTrigger } from "@/components/whatsapp/contact/whatsapp-contact";
+import type { WaCountry } from "@/lib/whatsapp/phone";
 import { cn } from "@/lib/utils";
 
 /**
@@ -18,6 +19,7 @@ import { cn } from "@/lib/utils";
  */
 export function ContactMobileCard({
   href,
+  onOpen,
   code,
   title,
   subtitle,
@@ -27,7 +29,9 @@ export function ContactMobileCard({
   onEmail,
   visitHref,
 }: {
-  href: string;
+  /** La ficha. Si la lista no tiene ficha (Instaladores), `onOpen` en su lugar. */
+  href?: string;
+  onOpen?: () => void;
   /** C-0001, L-0001… */
   code: string;
   title: string;
@@ -35,14 +39,18 @@ export function ContactMobileCard({
   /** Badges, ciudad, montos: lo que cada lista quiera mostrar debajo del nombre. */
   children?: React.ReactNode;
   phone?: string | null;
-  whatsapp?: { number: string; name: string; contactId: string } | null;
+  whatsapp?: { number: string; name: string; contactId: string; country?: WaCountry } | null;
   onEmail?: (() => void) | null;
   /** La ficha con el diálogo de visita ya abierto. */
   visitHref?: string;
 }) {
   return (
     <div className="relative rounded-lg border bg-card transition-colors active:bg-muted/60">
-      <Link href={href} className="absolute inset-0 z-0 rounded-lg" aria-label={`Ver ${title}`} />
+      {href ? (
+        <Link href={href} className="absolute inset-0 z-0 rounded-lg" aria-label={`Ver ${title}`} />
+      ) : onOpen ? (
+        <button type="button" onClick={onOpen} className="absolute inset-0 z-0 rounded-lg" aria-label={`Ver ${title}`} />
+      ) : null}
 
       <div className="pointer-events-none relative z-10 flex items-start gap-2 px-3 pt-2.5 pb-2">
         <div className="min-w-0 flex-1 space-y-1">
@@ -55,7 +63,7 @@ export function ContactMobileCard({
             <div className="space-y-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">{children}</div>
           )}
         </div>
-        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        {(href || onOpen) && <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
       </div>
 
       <div className="relative z-10 grid auto-cols-fr grid-flow-col border-t">
@@ -70,6 +78,7 @@ export function ContactMobileCard({
             contactId={whatsapp.contactId}
             number={whatsapp.number}
             name={whatsapp.name}
+            country={whatsapp.country}
             className={actionClass}
             title={`WhatsApp a ${title}`}
           >

@@ -17,6 +17,8 @@ import {
 import { Plus, Search, Store, Tags, ChevronLeft, ChevronRight } from "@/components/icons";
 import { AR_PROVINCES, UY_DEPARTMENTS } from "@/lib/argentina-geo";
 import { useCurrency } from "@/contexts/currency-context";
+import { ContactMobileCard } from "@/components/contacts/contact-mobile-card";
+import { contactWhatsappRaw } from "@/lib/whatsapp/phone";
 
 interface DiscountTag {
   id: string; code: string; name: string; type: string; value: string; active: boolean;
@@ -176,7 +178,46 @@ export default function ResellersPage() {
                 : "Todavía no hay revendedores. El primero se crea con el botón de arriba."}
             </div>
           ) : (
-            <Table>
+            <>
+            {/* ── Vista móvil ── */}
+            <div className="space-y-2 md:hidden">
+              {resellers.map((r) => {
+                const waRaw = contactWhatsappRaw(r);
+                return (
+                  <ContactMobileCard
+                    key={r.id}
+                    href={`/revendedores/${r.id}`}
+                    code={`${r._count.sales} venta${r._count.sales === 1 ? "" : "s"} ·`}
+                    title={nombreDe(r)}
+                    subtitle={r.company ? `${r.firstName} ${r.lastName}`.trim() : null}
+                    phone={r.phone}
+                    whatsapp={waRaw ? { number: waRaw, name: nombreDe(r), contactId: r.id } : null}
+                    visitHref={`/revendedores/${r.id}?accion=visita`}
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                      {[r.city, r.state].filter(Boolean).join(", ") && <span>{[r.city, r.state].filter(Boolean).join(", ")}</span>}
+                      {r._count.productDiscounts > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-foreground">
+                          <Tags className="h-3.5 w-3.5 text-primary" />
+                          {r._count.productDiscounts} por producto
+                        </span>
+                      ) : r.discountTag?.active ? (
+                        <Badge variant="outline" className="text-xs">
+                          {r.discountTag.code} ·{" "}
+                          {r.discountTag.type === "FIXED"
+                            ? formatCurrency(Number(r.discountTag.value))
+                            : `${Number(r.discountTag.value)}%`}
+                        </Badge>
+                      ) : (
+                        <span>Precio de lista</span>
+                      )}
+                    </div>
+                  </ContactMobileCard>
+                );
+              })}
+            </div>
+
+            <Table className="hidden md:table">
               <TableHeader>
                 <TableRow>
                   <TableHead>Revendedor</TableHead>
@@ -242,6 +283,7 @@ export default function ResellersPage() {
                 ))}
               </TableBody>
             </Table>
+            </>
           )}
 
           {totalPages > 1 && (

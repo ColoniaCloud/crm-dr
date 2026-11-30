@@ -29,6 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { AR_PROVINCES, UY_DEPARTMENTS } from "@/lib/argentina-geo";
 import { WhatsAppContactDialog } from "@/components/whatsapp/contact/whatsapp-contact";
 import { contactWhatsappRaw, countryFromName } from "@/lib/whatsapp/phone";
+import { ContactMobileCard } from "@/components/contacts/contact-mobile-card";
 
 function WhatsAppIcon({ size = 16 }: { size?: number }) {
   return (
@@ -709,8 +710,52 @@ export default function InstallersPage() {
         <span className="ml-auto text-sm text-muted-foreground">{total} instalador{total !== 1 ? "es" : ""}</span>
       </div>
 
+      {/* ── Vista móvil ── */}
+      <div className="space-y-2 md:hidden">
+        {loading ? (
+          Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-lg" />)
+        ) : installers.length === 0 ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">No hay instaladores registrados.</p>
+        ) : installers.map((installer) => {
+          const name = `${installer.firstName} ${installer.lastName}`.trim();
+          const waRaw = contactWhatsappRaw(installer);
+          const region = installer.installerCountry === "Argentina"
+            ? installer.installerProvince
+            : installer.installerCountry === "Uruguay"
+            ? installer.installerDepartment
+            : null;
+          return (
+            <ContactMobileCard
+              key={installer.id}
+              onOpen={() => openEdit(installer)}
+              code={`#${installer.leadNumber}`}
+              title={name}
+              subtitle={installer.hasLocalStore ? (installer.storeAddress || "Tiene local") : "Sin local"}
+              phone={installer.phone}
+              whatsapp={waRaw ? { number: waRaw, name, contactId: installer.id, country: countryFromName(installer.installerCountry) } : null}
+              onEmail={installer.email ? () => { setEmailInstaller(installer); setEmailForm({ subject: "", body: "" }); setEmailResult(null); } : null}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs text-muted-foreground">
+                  {[region, installer.installerCountry].filter(Boolean).join(", ") || "Sin ubicación"}
+                </span>
+                {isAdminUser && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteId(installer.id)}
+                    className="-my-2 flex min-h-11 shrink-0 items-center gap-1 px-2 text-xs text-destructive"
+                  >
+                    <Trash2 size={14} /> Eliminar
+                  </button>
+                )}
+              </div>
+            </ContactMobileCard>
+          );
+        })}
+      </div>
+
       {/* ── Table ── */}
-      <div className="rounded-lg border overflow-hidden">
+      <div className="hidden rounded-lg border overflow-hidden md:block">
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>

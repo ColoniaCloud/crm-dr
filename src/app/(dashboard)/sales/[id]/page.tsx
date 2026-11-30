@@ -680,7 +680,30 @@ export default function SaleDetailPage() {
           <CardTitle className="flex items-center gap-2"><Package className="h-5 w-5" />Productos</CardTitle>
         </CardHeader>
         <CardContent>
-          <Table>
+          {/* En el celular, cada línea es un renglón: nombre arriba, la cuenta abajo. */}
+          <ul className="divide-y md:hidden">
+            {sale.items.map((item) => {
+              const desc = parseFloat(item.tagDiscount);
+              return (
+                <li key={item.id} className="py-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 text-sm font-medium">{item.product.name}</p>
+                    <p className="shrink-0 text-sm font-medium">{formatCurrency(parseFloat(item.total) - desc)}</p>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                    <span>{item.quantity} × {formatCurrency(item.unitPrice)}</span>
+                    {item.product.sku && <span className="font-mono">{item.product.sku}</span>}
+                    {desc > 0 && (
+                      <span className="text-primary">
+                        -{formatCurrency(item.tagDiscount)}{item.discountTagLabel ? ` · ${item.discountTagLabel}` : ""}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <Table className="hidden md:table">
             <TableHeader>
               <TableRow>
                 <TableHead>Producto</TableHead>
@@ -804,7 +827,32 @@ export default function SaleDetailPage() {
         </CardHeader>
         <CardContent>
           {sale.payments.length > 0 ? (
-            <Table>
+            <>
+            <ul className="divide-y md:hidden">
+              {sale.payments.map((p) => (
+                <li key={p.id} className="flex items-start justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-green-600">{formatCurrency(p.amount)}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDate(p.paidAt)} · {p.method ? paymentMethodLabel[p.method] || p.method : "-"}
+                      {p.reference ? ` · ${p.reference}` : ""}
+                    </p>
+                    {p.notes && <p className="truncate text-xs text-muted-foreground">{p.notes}</p>}
+                  </div>
+                  {isSuperAdmin && (
+                    <div className="-my-1 flex shrink-0">
+                      <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" aria-label="Editar pago" onClick={() => openEditPayment(p)}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" aria-label="Eliminar pago" onClick={() => { setDeletePayment(p); setDeletePaymentError(""); }}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <Table className="hidden md:table">
               <TableHeader>
                 <TableRow>
                   <TableHead>Fecha</TableHead>
@@ -851,6 +899,7 @@ export default function SaleDetailPage() {
                 ))}
               </TableBody>
             </Table>
+            </>
           ) : (
             <p className="text-sm text-muted-foreground">No hay pagos registrados para esta venta.</p>
           )}

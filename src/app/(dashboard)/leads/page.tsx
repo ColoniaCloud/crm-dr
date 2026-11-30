@@ -1253,14 +1253,14 @@ export default function LeadsPage() {
                     >
                         <div className="flex flex-wrap items-center gap-1">
                           {lead.sector && (
-                            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                            <Badge variant="outline" className="text-xs px-1.5 py-0">
                               {sectorLabel[lead.sector] ?? lead.sector}
                             </Badge>
                           )}
                           {lead.contacted ? (
-                            <Badge variant="default" className="text-[10px] px-1.5 py-0 bg-success/20 text-success border-0">Contactado</Badge>
+                            <Badge variant="default" className="text-xs px-1.5 py-0 bg-success/20 text-success border-0">Contactado</Badge>
                           ) : (
-                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Sin contactar</Badge>
+                            <Badge variant="secondary" className="text-xs px-1.5 py-0">Sin contactar</Badge>
                           )}
                           {lead.city && <span className="text-xs text-muted-foreground">{lead.city}</span>}
                         </div>
@@ -1268,7 +1268,7 @@ export default function LeadsPage() {
                           <div className="flex flex-wrap gap-1">
                             {(lead.tags ?? []).map(({ tag }) => (
                               <span key={tag.id}
-                                className="inline-flex items-center rounded-full px-1.5 py-0 text-[10px] font-medium"
+                                className="inline-flex items-center rounded-full px-1.5 py-0 text-xs font-medium"
                                 style={{ backgroundColor: tag.color + "33", color: tag.color, border: `1px solid ${tag.color}55` }}>
                                 {tag.name}
                               </span>

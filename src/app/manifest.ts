@@ -9,6 +9,12 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/",
     display: "standalone",
     orientation: "portrait",
+    // Manteniendo apretado el ícono de la app instalada (Android): lo de todos los días.
+    shortcuts: [
+      { name: "Nuevo lead", short_name: "Nuevo lead", url: "/leads?accion=nuevo" },
+      { name: "Clientes", short_name: "Clientes", url: "/clients" },
+      { name: "Agenda de visitas", short_name: "Agenda", url: "/calendar/visits" },
+    ],
     background_color: "#09090b",
     theme_color: "#09090b",
     icons: [

@@ -156,12 +156,13 @@ export default function QuoteDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Link href="/quotes"><Button variant="ghost" size="icon" aria-label="Volver a presupuestos"><ArrowLeft className="h-4 w-4" /></Button></Link>
         <h1 className="text-2xl font-bold">Presupuesto #{quote.number}</h1>
         <Badge>{statusLabels[quote.status]}</Badge>
         {quote.sentAt && <Badge variant="default" className="gap-1"><Mail className="h-3 w-3" />Enviado</Badge>}
-        <div className="ml-auto flex gap-2">
+        {/* En el celular las acciones bajan a su propio renglón, a lo ancho. */}
+        <div className="flex w-full gap-2 sm:ml-auto sm:w-auto [&>button]:max-sm:min-h-11 [&>button]:max-sm:flex-1">
           <Button variant="outline" size="sm" onClick={handleDownload}>
             <Download className="h-4 w-4 mr-1" />Descargar PDF
           </Button>
@@ -216,7 +217,26 @@ export default function QuoteDetailPage() {
       <Card>
         <CardHeader><CardTitle>Items</CardTitle></CardHeader>
         <CardContent>
-          <Table>
+          <ul className="divide-y md:hidden">
+            {quote.items?.map((item) => (
+              <li key={item.id} className="py-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="min-w-0 text-sm font-medium">{item.product?.name}</p>
+                  <p className="shrink-0 text-sm font-medium">{formatCurrency(item.total)}</p>
+                </div>
+                <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                  <span>{item.quantity} × {formatCurrency(item.unitPrice)}</span>
+                  {item.product?.category && <span>{item.product.category}</span>}
+                  {Number(item.discount) > 0 && (
+                    <span className="text-primary">
+                      -{item.discountType === "PERCENT" ? `${item.discount}%` : formatCurrency(item.discount)}
+                    </span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Table className="hidden md:table">
             <TableHeader>
               <TableRow>
                 <TableHead>Producto</TableHead>
