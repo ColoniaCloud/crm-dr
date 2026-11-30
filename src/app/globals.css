@@ -236,6 +236,20 @@ body {
 }
 
 /* ── Animations ──────────────────────────────────────────────────────────── */
+
+/* En el celular los diálogos son hojas que suben desde abajo (ver ui/dialog.tsx).
+   El proyecto no tiene plugin de animaciones: las clases animate-in del diálogo no
+   hacen nada, así que la entrada de la hoja va acá. */
+@keyframes sheetUp {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+@media (max-width: 639.98px) and (prefers-reduced-motion: no-preference) {
+  [data-dialog-content][data-state="open"] {
+    animation: sheetUp 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
 @keyframes fadeInDown {
   from { opacity: 0; transform: translateY(-18px); }
   to   { opacity: 1; transform: translateY(0); }

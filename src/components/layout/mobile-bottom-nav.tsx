@@ -126,7 +126,7 @@ function QuickCreateSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="bottom"
-        className="max-h-[85dvh] overflow-y-auto rounded-t-2xl px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+        className="bottom-[var(--keyboard-inset,0px)] max-h-[calc(85dvh-var(--keyboard-inset,0px))] overflow-y-auto rounded-t-2xl px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))]"
       >
         {paso.kind === "menu" ? (
           <>
