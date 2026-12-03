@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CheckCheck, Clock, AlertTriangle, FileText, MapPin } from "@/components/icons";
+import { Check, CheckCheck, Clock, AlertTriangle, FileText, MapPin, Phone, User } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { fillTemplate } from "@/lib/whatsapp/message-view";
 import type { ThreadMessage } from "@/lib/whatsapp/inbox";
@@ -127,6 +127,38 @@ function Body({
 
     case "reply":
       return <p className="italic">↩ {v.text}</p>;
+
+    case "contacts":
+      return (
+        <div className="space-y-2">
+          {v.contacts.map((c, i) => (
+            <div key={i} className="rounded-lg border bg-background/60 px-3 py-2">
+              <p className="flex items-center gap-2 font-medium">
+                <User className="size-4 shrink-0" />
+                <span className="break-words">{c.name}</span>
+              </p>
+              {c.org && <p className="pl-6 text-xs text-muted-foreground">{c.org}</p>}
+              {c.phones.map((p, j) => (
+                <a
+                  key={j}
+                  href={`https://wa.me/${(p.waId ?? p.phone).replace(/\D/g, "")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 flex items-center gap-2 underline underline-offset-2"
+                >
+                  <Phone className="size-4 shrink-0" />
+                  <span>{p.phone}</span>
+                </a>
+              ))}
+              {c.emails.map((e, j) => (
+                <a key={j} href={`mailto:${e}`} className="mt-1 block break-all pl-6 text-xs underline underline-offset-2">
+                  {e}
+                </a>
+              ))}
+            </div>
+          ))}
+        </div>
+      );
 
     case "other":
       return <p className="italic text-muted-foreground">{v.label}</p>;

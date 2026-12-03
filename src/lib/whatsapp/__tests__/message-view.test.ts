@@ -16,6 +16,36 @@ describe("viewMessage", () => {
     expect(previewOf("text", { text: { body: "Hola" } })).toBe("Hola");
   });
 
+  it("muestra un contacto compartido con nombre, teléfono y empresa", () => {
+    const content = {
+      type: "contacts",
+      contacts: [
+        {
+          name: { formatted_name: "Pablo HSF", first_name: "Pablo" },
+          phones: [{ phone: "+54 9 11 2345-6789", wa_id: "5491123456789", type: "CELL" }],
+          emails: [{ email: "pablo@example.com" }],
+          org: { company: "High Security Films" },
+        },
+      ],
+    };
+    expect(viewMessage("contacts", content)).toEqual({
+      kind: "contacts",
+      contacts: [
+        {
+          name: "Pablo HSF",
+          phones: [{ phone: "+54 9 11 2345-6789", waId: "5491123456789", type: "CELL" }],
+          emails: ["pablo@example.com"],
+          org: "High Security Films",
+        },
+      ],
+    });
+    expect(previewOf("contacts", content)).toBe("Contacto: Pablo HSF");
+  });
+
+  it("un contacto compartido sin datos no rompe", () => {
+    expect(viewMessage("contacts", {})).toEqual({ kind: "other", label: "Contacto compartido" });
+  });
+
   it("tolera un tipo que no conoce", () => {
     expect(viewMessage("order", {}).kind).toBe("other");
   });

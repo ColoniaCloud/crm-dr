@@ -24,7 +24,16 @@ export type MessageView =
   | { kind: "template"; name: string; language?: string; params: string[] }
   | { kind: "reaction"; emoji: string }
   | { kind: "reply"; text: string }
+  | { kind: "contacts"; contacts: SharedContact[] }
   | { kind: "other"; label: string };
+
+/** Una tarjeta de contacto compartida por WhatsApp (vCard). */
+export type SharedContact = {
+  name: string;
+  phones: { phone: string; waId?: string; type?: string }[];
+  emails: string[];
+  org?: string;
+};
 
 type Json = Record<string, unknown>;
 
@@ -90,6 +99,14 @@ export function viewMessage(type: string, content: unknown): MessageView {
       const reply = i && (isObj(i.button_reply) ? i.button_reply : isObj(i.list_reply) ? i.list_reply : null);
       return { kind: "reply", text: (reply && str(reply.title)) || "Respuesta" };
     }
+    case "contacts": {
+      const list = Array.isArray(c.contacts) ? c.contacts.filter(isObj).map(sharedContact) : [];
+      return list.length ? { kind: "contacts", contacts: list } : { kind: "other", label: "Contacto compartido" };
+    }
+    case "system": {
+      const sys = isObj(c.system) ? c.system : null;
+      return { kind: "other", label: (sys && str(sys.body)) || "Aviso de WhatsApp" };
+    }
     case "unknown":
       // Fila mínima creada por un estado de entrega sin su mensaje (ver
       // `stub.ts`): salió por una vía que el CRM no vio.
@@ -102,6 +119,23 @@ export function viewMessage(type: string, content: unknown): MessageView {
       if (type === "media_placeholder") return { kind: "other", label: "Archivo (del historial del celular)" };
       return { kind: "other", label: `Mensaje (${type})` };
   }
+}
+
+function sharedContact(x: Json): SharedContact {
+  const n = isObj(x.name) ? x.name : {};
+  const name =
+    str(n.formatted_name) ??
+    ([str(n.first_name), str(n.last_name)].filter(Boolean).join(" ") || undefined);
+  const phones = (Array.isArray(x.phones) ? x.phones : [])
+    .filter(isObj)
+    .map((p) => ({ phone: str(p.phone) ?? str(p.wa_id) ?? "", waId: str(p.wa_id), type: str(p.type) }))
+    .filter((p) => p.phone);
+  const emails = (Array.isArray(x.emails) ? x.emails : [])
+    .filter(isObj)
+    .map((e) => str(e.email))
+    .filter((e): e is string => !!e);
+  const org = isObj(x.org) ? str(x.org.company) : undefined;
+  return { name: name ?? phones[0]?.phone ?? "Contacto", phones, emails, org };
 }
 
 /** Los valores de las variables del cuerpo de una plantilla enviada. */
@@ -133,6 +167,8 @@ export function previewOf(type: string, content: unknown): string {
     case "template": return `Plantilla: ${v.name}`;
     case "reaction": return v.emoji ? `Reaccionó con ${v.emoji}` : "Quitó su reacción";
     case "reply": return v.text;
+    case "contacts":
+      return v.contacts.length === 1 ? `Contacto: ${v.contacts[0].name}` : `${v.contacts.length} contactos`;
     case "other": return v.label;
   }
 }
