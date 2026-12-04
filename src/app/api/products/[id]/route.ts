@@ -4,6 +4,7 @@ import { requireRole } from "@/lib/api-auth";
 import { logOperatorAction } from "@/lib/notifications";
 import { completarM2DeRollos, faltanMedidas } from "@/lib/product-medidas";
 import { canSeeFactoryCost, hideFactoryCost } from "@/lib/money-visibility";
+import { parseWebFields, webPublishBlocker } from "@/lib/web-catalog";
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireRole(["ADMIN", "SUPERADMIN"]);
@@ -76,12 +77,32 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // guardara, borraría el costo real. Para quien no lo ve, no se toca.
     if (!canSeeFactoryCost(session.user.role)) delete productData.cost;
 
+    // Campos del catálogo de kristallfilm.com (lib/web-catalog.ts).
+    const web = parseWebFields(productData);
+    if (web.error) return NextResponse.json({ error: web.error }, { status: 400 });
+
     // Un PATCH puede ser parcial: lo que no viene, se toma de lo guardado.
     const actual = await prisma.product.findUnique({
       where: { id },
-      select: { category: true, width: true, length: true, warrantyConfig: { select: { warrantyEnabled: true } } },
+      select: {
+        category: true, width: true, length: true, warrantyConfig: { select: { warrantyEnabled: true } },
+        brand: true, sku: true, webLine: true, webPublished: true,
+      },
     });
     if (!actual) return NextResponse.json({ error: "Producto no encontrado" }, { status: 404 });
+
+    // Publicar en la web exige marca Kristall, SKU y línea. Se valida con el
+    // estado final, para que sacarle el SKU a uno publicado también rebote.
+    const publicado = web.data.webPublished ?? actual.webPublished;
+    if (publicado) {
+      const bloqueo = webPublishBlocker({
+        brand: "brand" in productData ? productData.brand : actual.brand,
+        sku: "sku" in productData ? productData.sku : actual.sku,
+        webLine: "webLine" in web.data ? (web.data.webLine as string | null) : actual.webLine,
+      });
+      if (bloqueo) return NextResponse.json({ error: bloqueo }, { status: 400 });
+    }
+    Object.assign(productData, web.data);
     // Solo se valida si el pedido toca algo de lo que depende: un PATCH que
     // desactiva el producto o le cambia el precio no puede rebotar porque al
     // producto le falten medidas desde antes.

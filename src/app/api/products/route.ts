@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { parseWebFields } from "@/lib/web-catalog";
 import { ensureWarrantyRolls } from "@/lib/warranty";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
@@ -81,6 +82,11 @@ export async function POST(request: Request) {
     const { discounts, priceTiers, warrantyConfig, ...productData } = body;
     // Quien no ve el costo de fábrica tampoco lo carga.
     if (!canSeeFactoryCost(session.user.role)) delete productData.cost;
+    // Se publica en la web desde la ficha, una vez que tiene SKU, marca y línea.
+    delete productData.webPublished;
+    const web = parseWebFields(productData);
+    if (web.error) return NextResponse.json({ error: web.error }, { status: 400 });
+    Object.assign(productData, web.data);
 
     const falta = faltanMedidas({
       category: productData.category,

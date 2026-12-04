@@ -26,8 +26,9 @@ import {
 } from "@/components/ui/tooltip";
 import {
   ArrowLeft, Package, Sparkles, Plus, Trash2, Send, QrCode, Check, ImagePlus,
-  Pencil, DollarSign, Layers, Tag, BarChart3, Info, AlertTriangle,
+  Pencil, DollarSign, Layers, Tag, BarChart3, Info, AlertTriangle, Globe,
 } from "@/components/icons";
+import { Switch } from "@/components/ui/switch";
 import { useCurrency } from "@/contexts/currency-context";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -51,6 +52,15 @@ const SUBCATEGORIES: Record<string, { value: string; label: string }[]> = {
     { value: "SATIN", label: "Satin" },
   ],
 };
+
+/** Campos del catálogo web, vacíos. Los valores son texto porque viven en inputs. */
+const EMPTY_WEB_FORM = {
+  webPublished: false, webPrice: "", webLine: "", webTier: "", technology: "",
+  vlt: "", uvr: "", ir: "", thicknessValue: "", thicknessUnit: "", warrantyYears: "",
+};
+
+/** Mismo criterio que isKristallBrand() en src/lib/web-catalog.ts. */
+const esMarcaKristall = (brand: string) => brand.toLowerCase().includes("kristall");
 
 /** Valor del select para «no aplica»: Radix no acepta "" como valor de un ítem. */
 const SIN_TONALIDAD = "__sin_tonalidad__";
@@ -143,6 +153,18 @@ interface ProductDetail {
   description: string | null;
   imageUrl: string | null;
   active: boolean;
+  /** Catálogo de kristallfilm.com (src/lib/web-catalog.ts). */
+  webPublished: boolean;
+  webPrice: string | number | null;
+  webLine: string | null;
+  webTier: string | null;
+  technology: string | null;
+  vlt: number | null;
+  uvr: number | null;
+  ir: number | null;
+  thicknessValue: string | number | null;
+  thicknessUnit: string | null;
+  warrantyYears: number | null;
   discounts: Discount[];
   units: ProductUnit[];
   warrantyConfig: WarrantyConfig | null;
@@ -170,6 +192,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     name: "", category: "AUTOMOTIVE", subcategory: "", brand: "", sku: "", factoryCode: "", width: "", length: "",
     shade: "", stock: "0", minStock: "0", price: "", cost: "", description: "", imageUrl: "",
     warrantyEnabled: false, rollWarrantyMonths: "24", installWarrantyMonths: "12", maxInstallations: "15",
+    ...EMPTY_WEB_FORM,
   });
   const [discounts, setDiscounts] = useState<Discount[]>([]);
   const [priceTiers, setPriceTiers] = useState<PriceTier[]>([]);
@@ -222,6 +245,17 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       installWarrantyMonths: String(data.warrantyConfig?.installWarrantyMonths ?? 12),
       // Sin config: el default de 15. Config con null: sin límite, campo vacío.
       maxInstallations: data.warrantyConfig ? String(data.warrantyConfig.maxInstallations ?? "") : "15",
+      webPublished: data.webPublished,
+      webPrice: data.webPrice != null ? String(data.webPrice) : "",
+      webLine: data.webLine ?? "",
+      webTier: data.webTier ?? "",
+      technology: data.technology ?? "",
+      vlt: data.vlt != null ? String(data.vlt) : "",
+      uvr: data.uvr != null ? String(data.uvr) : "",
+      ir: data.ir != null ? String(data.ir) : "",
+      thicknessValue: data.thicknessValue != null ? String(Number(data.thicknessValue)) : "",
+      thicknessUnit: data.thicknessUnit ?? "",
+      warrantyYears: data.warrantyYears != null ? String(data.warrantyYears) : "",
     });
     setDiscounts(data.discounts.map((d) => ({ ...d, value: Number(d.value), label: d.label ?? "" })));
     const rawTiers = (data as ProductDetail & { priceTiers?: PriceTier[] }).priceTiers ?? [];
@@ -261,6 +295,17 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           cost: form.cost ? parseFloat(form.cost) : null,
           description: form.description || null,
           imageUrl: form.imageUrl || null,
+          webPublished: form.webPublished,
+          webPrice: form.webPrice || null,
+          webLine: form.webLine,
+          webTier: form.webTier || null,
+          technology: form.technology,
+          vlt: form.vlt,
+          uvr: form.uvr,
+          ir: form.ir,
+          thicknessValue: form.thicknessValue || null,
+          thicknessUnit: form.thicknessUnit || null,
+          warrantyYears: form.warrantyYears,
           discounts: discounts.filter((d) => d.value > 0),
           priceTiers: priceTiers.filter((t) => t.price > 0 && t.minQty > 0),
           warrantyConfig: form.warrantyEnabled
@@ -457,6 +502,11 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 </Badge>
                 {product?.subcategory && (
                   <Badge variant="secondary" className="text-xs">{product.subcategory}</Badge>
+                )}
+                {product?.webPublished && (
+                  <Badge variant="outline" className="text-xs text-white/80 border-white/30 gap-1">
+                    <Globe size={11} /> En kristallfilm.com
+                  </Badge>
                 )}
                 {product?.brand && (
                   <Badge variant="outline" className="text-xs text-white/80 border-white/30">{product.brand}</Badge>
@@ -980,6 +1030,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               )}
             </div>
 
+            <WebCatalogSection form={form} setForm={setForm} />
+
             {/* Garantía */}
             <div className="space-y-2 rounded-md border px-3 py-3">
               <div className="flex items-center gap-2">
@@ -1143,6 +1195,129 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           </form>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+// ── Catálogo de kristallfilm.com ───────────────────────────────────────────────
+type WebForm = typeof EMPTY_WEB_FORM & { brand: string; sku: string; price: string; category: string };
+
+/**
+ * «Publicar en la web», precio web y ficha técnica. Lo que se carga acá es lo
+ * que muestra kristallfilm.com (y lo que leen Google y Meta), unos minutos
+ * después de guardar. Ver src/lib/web-catalog.ts.
+ */
+function WebCatalogSection<F extends WebForm>({ form, setForm }: { form: F; setForm: (f: F) => void }) {
+  const set = (patch: Partial<WebForm>) => setForm({ ...form, ...patch });
+  const marcaOk = esMarcaKristall(form.brand);
+  const faltaParaPublicar = !marcaOk
+    ? "Solo se publican productos de marca Kristall (campo Marca)."
+    : !form.sku.trim()
+      ? "Necesita SKU: es el código y la dirección de su ficha en la web."
+      : !form.webLine.trim()
+        ? "Necesita la línea (ej. Klass, Keram X)."
+        : null;
+  const precioCrm = Number(form.price) || 0;
+  const precioConIva = Math.round(precioCrm * 1.21 * 100) / 100;
+  const ars = (n: number) => n.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 2 });
+
+  return (
+    <div className="space-y-3 rounded-md border px-3 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-0.5">
+          <Label htmlFor="webPublished" className="flex items-center gap-1.5 cursor-pointer">
+            <Globe size={14} className="text-primary" /> Publicar en kristallfilm.com
+          </Label>
+          <p id="webPublishedHelp" className="text-xs text-muted-foreground">
+            {form.webPublished && faltaParaPublicar
+              ? faltaParaPublicar
+              : form.webPublished
+                ? "Se ve en la web unos minutos después de guardar."
+                : "Apagado, el producto no aparece en la web."}
+          </p>
+        </div>
+        <Switch
+          id="webPublished"
+          checked={form.webPublished}
+          onCheckedChange={(v) => set({ webPublished: v })}
+          disabled={!form.webPublished && !marcaOk}
+          aria-describedby="webPublishedHelp"
+        />
+      </div>
+
+      <div className="space-y-1">
+        <Label>Precio web (final, con IVA)</Label>
+        <Input
+          type="number" step="0.01" min="0"
+          value={form.webPrice}
+          onChange={(e) => set({ webPrice: e.target.value })}
+          placeholder={precioCrm > 0 ? `Vacío: ${ars(precioConIva)}` : "Vacío: precio de venta + IVA"}
+        />
+        <p className="text-xs text-muted-foreground">
+          {form.webPrice
+            ? "Es el precio que ve el público en la web."
+            : precioCrm > 0
+              ? `Vacío, la web muestra el precio de venta más IVA: ${ars(precioConIva)}.`
+              : "Vacío y sin precio de venta, la web dice «Consultá el precio»."}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="space-y-1">
+          <Label className="text-xs">Línea{form.webPublished && " *"}</Label>
+          <Input value={form.webLine} onChange={(e) => set({ webLine: e.target.value })} placeholder="Ej: Keram X" />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Gama</Label>
+          <Select value={form.webTier || undefined} onValueChange={(v) => set({ webTier: v })}>
+            <SelectTrigger><SelectValue placeholder="Seleccionar..." /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="standard">Standard</SelectItem>
+              <SelectItem value="premium">Premium</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Tecnología</Label>
+          <Input value={form.technology} onChange={(e) => set({ technology: e.target.value })} placeholder="Ej: Nano Ceramic" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
+        <div className="space-y-1">
+          <Label className="text-xs">VLT %</Label>
+          <Input type="number" min="0" max="100" step="1" value={form.vlt} onChange={(e) => set({ vlt: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">UVR %</Label>
+          <Input type="number" min="0" max="100" step="1" value={form.uvr} onChange={(e) => set({ uvr: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">IR %</Label>
+          <Input type="number" min="0" max="100" step="1" value={form.ir} onChange={(e) => set({ ir: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Espesor</Label>
+          <Input type="number" min="0" step="0.5" value={form.thicknessValue} onChange={(e) => set({ thicknessValue: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Unidad</Label>
+          <Select value={form.thicknessUnit || undefined} onValueChange={(v) => set({ thicknessUnit: v })}>
+            <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ply">ply</SelectItem>
+              <SelectItem value="mil">mil</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Garantía (años)</Label>
+          <Input type="number" min="0" step="1" value={form.warrantyYears} onChange={(e) => set({ warrantyYears: e.target.value })} />
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        La ficha técnica es la que muestra la web. La descripción y la foto de la web siguen siendo las del sitio.
+      </p>
     </div>
   );
 }

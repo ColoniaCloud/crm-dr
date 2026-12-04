@@ -655,6 +655,25 @@ model Product {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
+  // ── Catálogo de kristallfilm.com (ver src/lib/web-catalog.ts) ──
+  // La web publica solo los productos de marca Kristall con webPublished.
+  webPublished   Boolean  @default(false)
+  /// Precio final al público (con IVA) para la web. Null = `price` + 21 %.
+  webPrice       Decimal? @db.Decimal(10, 2)
+  /// Línea comercial, ej. "Klass", "Keram X". Agrupa productos en la web.
+  webLine        String?  @db.VarChar(100)
+  /// "standard" | "premium"
+  webTier        String?  @db.VarChar(20)
+  /// Tecnología tal como se muestra, ej. "Nano Ceramic", "Dyed + Sputtering".
+  technology     String?  @db.VarChar(100)
+  vlt            Int?
+  uvr            Int?
+  ir             Int?
+  thicknessValue Decimal? @db.Decimal(6, 2)
+  /// "ply" | "mil"
+  thicknessUnit  String?  @db.VarChar(10)
+  warrantyYears  Int?
+
   quoteItems         QuoteItem[]
   saleItems          SaleItem[]
   discounts          ProductDiscount[]

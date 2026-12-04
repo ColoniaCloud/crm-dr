@@ -1,25 +1,29 @@
 import type { Prisma, ProductCategory } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import planilla from "@/data/catalogo-planilla.json";
 
 /**
- * Alta de los productos que kristall-web publica y el CRM todavía no tiene.
+ * Carga única de la ficha técnica desde la planilla «Catalogo kristall».
  *
- * Fuente: `GET {KRISTALL_WEB_URL}/api/catalogo`, que devuelve el mismo
- * `data/catalogo.json` con el que se armó el sitio (sale de la planilla en cada
- * build). Cada fila es un código Kristall, y cada VLT tiene el suyo: Klass 05 y
- * Klass 15 son dos productos.
+ * Hasta diciembre 2026 kristallfilm.com armaba su catálogo desde esa planilla de
+ * Drive. Ahora lo arma desde el CRM (src/lib/web-catalog.ts), así que los datos
+ * técnicos tienen que vivir acá. `src/data/catalogo-planilla.json` es la copia
+ * de la planilla tal como la publicaba la web el 2026-12-04; esta carga la pasa
+ * a los productos, para que la web siga mostrando lo mismo el día del cambio.
  *
- * Reglas (decididas con el dueño el 2026-10-29):
- * - "Ya está" = hay un producto con SKU igual al código web, activo o no. No se
- *   cruza por nombre: si existe algo parecido con otro SKU, se crea igual y se
- *   fusiona a mano.
- * - Los nuevos entran con stock 0, precio 0 e inactivos, así el POS no los
- *   vende a $0. Se activan desde la ficha después de cargarles precio.
- * - Sin WarrantyConfig: el alta con garantía exige medidas del rollo y la
- *   planilla no las trae. Los años de garantía quedan en la descripción.
+ * Reglas:
+ * - Se cruza por SKU = código de la planilla (activo o no). No se cruza por nombre.
+ * - Producto que ya existe: se completan solo los campos de la web que están
+ *   vacíos (nunca se pisa algo cargado a mano), y se prende «Publicar en la web»
+ *   si todavía no tenía línea — es decir, la primera vez. La marca vacía pasa a
+ *   «Kristall».
+ * - Producto que falta: se crea con stock 0, precio 0 e inactivo (el POS no lo
+ *   vende a $0), con su ficha y publicado, porque hoy está en la web. Sin
+ *   WarrantyConfig: el alta con garantía exige medidas del rollo.
+ * - Se puede correr más de una vez: la segunda no cambia nada.
  */
 
-export interface WebCatalogProduct {
+interface PlanillaProduct {
   codigo: string;
   linea: string;
   nicho: "autos" | "arquitectura";
@@ -32,23 +36,18 @@ export interface WebCatalogProduct {
   espesor: { valor: number; unidad: string } | null;
 }
 
-export interface ImportCandidate {
-  sku: string;
-  data: Prisma.ProductCreateInput;
-}
-
 export interface ImportPlan {
   catalogGeneratedAt: string | null;
   totalInWeb: number;
-  alreadyInCrm: string[];
-  missing: ImportCandidate[];
+  /** Ya existen: se les completa la ficha. */
+  toUpdate: { id: string; sku: string; name: string; fields: string[]; publish: boolean }[];
+  /** Ya existen y no hay nada que completar. */
+  upToDate: string[];
+  /** No existen: se crean. */
+  missing: { sku: string; data: Prisma.ProductCreateInput }[];
 }
 
-export class WebCatalogError extends Error {}
-
-function webBaseUrl(): string {
-  return (process.env.KRISTALL_WEB_URL || "https://kristallfilm.com").replace(/\/$/, "");
-}
+const PRODUCTOS = (planilla as { productos: PlanillaProduct[] }).productos;
 
 /** Las mismas subcategorías que ofrece el formulario de productos. */
 const SUBCATEGORY_BY_TECHNOLOGY: Record<string, string> = {
@@ -66,62 +65,35 @@ const SUBCATEGORY_BY_TECHNOLOGY: Record<string, string> = {
   "Arquitectura Decoracion": "DECORATIVE",
 };
 
-function isCatalogProduct(x: unknown): x is WebCatalogProduct {
-  const p = x as WebCatalogProduct;
-  return (
-    !!p && typeof p.codigo === "string" && p.codigo.trim() !== "" &&
-    typeof p.linea === "string" && (p.nicho === "autos" || p.nicho === "arquitectura")
-  );
-}
-
-async function fetchWebCatalog(): Promise<{ generadoEl: string | null; productos: WebCatalogProduct[] }> {
-  let res: Response;
-  try {
-    res = await fetch(`${webBaseUrl()}/api/catalogo`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-  } catch {
-    throw new WebCatalogError("No se pudo conectar con kristallfilm.com");
-  }
-  if (!res.ok) throw new WebCatalogError(`kristallfilm.com respondió ${res.status} al pedir el catálogo`);
-  const body = (await res.json().catch(() => null)) as { generadoEl?: string; productos?: unknown[] } | null;
-  if (!body || !Array.isArray(body.productos)) throw new WebCatalogError("El catálogo de la web vino con un formato inesperado");
-  const productos = body.productos.filter(isCatalogProduct);
-  if (productos.length === 0) throw new WebCatalogError("El catálogo de la web vino vacío");
-  return { generadoEl: body.generadoEl ?? null, productos };
-}
-
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-function espesorLabel(e: WebCatalogProduct["espesor"]): string | null {
-  return e ? `${e.valor} ${e.unidad}` : null;
+/** Los campos de la web, tal como salen de la planilla. */
+function webFields(p: PlanillaProduct) {
+  const unidad = p.espesor?.unidad === "ply" || p.espesor?.unidad === "mil" ? p.espesor.unidad : null;
+  return {
+    webLine: p.linea.trim(),
+    webTier: p.categoria === "premium" ? "premium" : "standard",
+    technology: p.tecnologia,
+    vlt: p.vlt,
+    uvr: p.uvr,
+    ir: p.ir,
+    thicknessValue: p.espesor && unidad ? p.espesor.valor : null,
+    thicknessUnit: p.espesor && unidad ? unidad : null,
+    warrantyYears: p.garantiaAnios,
+  };
 }
 
-/**
- * "Klass 05". Si dos códigos de la misma línea comparten VLT (Klear 8 y 12 mil,
- * los dos al 90 %), el VLT no los distingue y va el espesor: "Klear 8 mil".
- */
-function productName(p: WebCatalogProduct, all: WebCatalogProduct[]): string {
-  const sameLineAndVlt = all.filter((o) => o.linea === p.linea && o.vlt === p.vlt);
-  if (sameLineAndVlt.length > 1 && p.espesor) return `${p.linea} ${espesorLabel(p.espesor)}`;
+function productName(p: PlanillaProduct): string {
+  const sameLineAndVlt = PRODUCTOS.filter((o) => o.linea === p.linea && o.vlt === p.vlt);
+  if (sameLineAndVlt.length > 1 && p.espesor) return `${p.linea} ${p.espesor.valor} ${p.espesor.unidad}`;
   return p.vlt != null ? `${p.linea} ${pad2(p.vlt)}` : p.linea;
 }
 
-function description(p: WebCatalogProduct): string {
-  const specs = [
-    p.tecnologia,
-    p.vlt != null ? `VLT ${p.vlt}%` : null,
-    p.uvr != null ? `UVR ${p.uvr}%` : null,
-    p.ir != null ? `IR ${p.ir}%` : null,
-    espesorLabel(p.espesor),
-    p.garantiaAnios != null ? `Garantía ${p.garantiaAnios} años` : null,
-  ].filter(Boolean);
-  return `${specs.join(" · ")}\n\nImportado del catálogo de kristallfilm.com. Cargar precio y activar.`;
-}
-
-function toCreateInput(p: WebCatalogProduct, all: WebCatalogProduct[]): Prisma.ProductCreateInput {
+function toCreateInput(p: PlanillaProduct): Prisma.ProductCreateInput {
   const category: ProductCategory = p.nicho === "autos" ? "AUTOMOTIVE" : "ARCHITECTURAL";
   return {
-    name: productName(p, all),
-    description: description(p),
+    name: productName(p),
+    description: "Importado del catálogo de kristallfilm.com. Cargar precio y activar.",
     category,
     subcategory: (p.tecnologia && SUBCATEGORY_BY_TECHNOLOGY[p.tecnologia]) || null,
     brand: "Kristall",
@@ -131,41 +103,77 @@ function toCreateInput(p: WebCatalogProduct, all: WebCatalogProduct[]): Prisma.P
     stock: 0,
     minStock: 0,
     active: false,
+    webPublished: true,
+    ...webFields(p),
   };
 }
 
-/** Compara la web contra la base en este momento. No escribe nada. */
-export async function planWebCatalogImport(): Promise<ImportPlan> {
-  const { generadoEl, productos } = await fetchWebCatalog();
-  const codes = productos.map((p) => p.codigo.trim());
-  const existing = await prisma.product.findMany({ where: { sku: { in: codes } }, select: { sku: true } });
-  const existingSkus = new Set(existing.map((e) => e.sku));
+const FIELD_LABEL: Record<string, string> = {
+  webLine: "línea", webTier: "gama", technology: "tecnología", vlt: "VLT", uvr: "UVR", ir: "IR",
+  thicknessValue: "espesor", thicknessUnit: "espesor", warrantyYears: "garantía", brand: "marca",
+};
+
+/** Compara la planilla contra la base en este momento. No escribe nada. */
+export async function planWebCatalogImport(): Promise<ImportPlan & { updates: Map<string, Prisma.ProductUpdateInput> }> {
+  const codes = PRODUCTOS.map((p) => p.codigo.trim());
+  const existing = await prisma.product.findMany({ where: { sku: { in: codes } } });
+  const bySku = new Map(existing.map((e) => [e.sku!, e]));
+
+  const plan: ImportPlan & { updates: Map<string, Prisma.ProductUpdateInput> } = {
+    catalogGeneratedAt: (planilla as { generadoEl?: string }).generadoEl ?? null,
+    totalInWeb: PRODUCTOS.length,
+    toUpdate: [],
+    upToDate: [],
+    missing: [],
+    updates: new Map(),
+  };
 
   const seen = new Set<string>();
-  const missing: ImportCandidate[] = [];
-  for (const p of productos) {
+  for (const p of PRODUCTOS) {
     const sku = p.codigo.trim();
-    if (existingSkus.has(sku) || seen.has(sku)) continue;
+    if (seen.has(sku)) continue;
     seen.add(sku);
-    missing.push({ sku, data: toCreateInput(p, productos) });
-  }
+    const actual = bySku.get(sku);
+    if (!actual) {
+      plan.missing.push({ sku, data: toCreateInput(p) });
+      continue;
+    }
+    const data: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(webFields(p))) {
+      if (value != null && actual[key as keyof typeof actual] == null) data[key] = value;
+    }
+    if (!actual.brand?.trim()) data.brand = "Kristall";
+    // Primera vez = todavía no tenía línea: queda publicado como lo está hoy en la web.
+    const publish = actual.webLine == null && !actual.webPublished;
+    if (publish) data.webPublished = true;
 
-  return {
-    catalogGeneratedAt: generadoEl,
-    totalInWeb: productos.length,
-    alreadyInCrm: codes.filter((c) => existingSkus.has(c)),
-    missing,
-  };
+    if (Object.keys(data).length === 0) {
+      plan.upToDate.push(sku);
+      continue;
+    }
+    const fields = [...new Set(Object.keys(data).filter((k) => k !== "webPublished").map((k) => FIELD_LABEL[k] ?? k))];
+    plan.toUpdate.push({ id: actual.id, sku, name: actual.name, fields, publish });
+    plan.updates.set(actual.id, data);
+  }
+  return plan;
 }
 
 /**
- * Crea los que falten y devuelve los creados. Vuelve a comparar adentro: si dos
- * personas aprietan a la vez, o se cargó uno a mano entre la vista previa y el
- * clic, no se duplica (además el SKU es único en la base).
+ * Aplica la carga. Vuelve a comparar adentro: si dos personas aprietan a la
+ * vez, o alguien cargó algo entre la vista previa y el clic, no se pisa nada.
  */
-export async function runWebCatalogImport(): Promise<{ created: { id: string; name: string; sku: string }[]; plan: ImportPlan }> {
+export async function runWebCatalogImport(): Promise<{
+  created: { id: string; name: string; sku: string }[];
+  updated: { id: string; name: string; sku: string }[];
+}> {
   const plan = await planWebCatalogImport();
   const created: { id: string; name: string; sku: string }[] = [];
+  const updated: { id: string; name: string; sku: string }[] = [];
+
+  for (const u of plan.toUpdate) {
+    await prisma.product.update({ where: { id: u.id }, data: plan.updates.get(u.id)! });
+    updated.push({ id: u.id, name: u.name, sku: u.sku });
+  }
   for (const candidate of plan.missing) {
     try {
       const product = await prisma.product.create({ data: candidate.data, select: { id: true, name: true } });
@@ -174,5 +182,5 @@ export async function runWebCatalogImport(): Promise<{ created: { id: string; na
       if ((err as { code?: string }).code !== "P2002") throw err;
     }
   }
-  return { created, plan };
+  return { created, updated };
 }
