@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Bot, Loader2, Plus, Search, X } from "@/components/icons";
 import { normalizeChannelName } from "@/lib/channels/access";
 import type { ChannelDetail } from "@/lib/channels/types";
+import { cn } from "@/lib/utils";
 import { api, fold, initials, type TeamUser } from "./api";
 
 const ROLE_LABEL: Record<string, string> = { SUPERADMIN: "Superadmin", ADMIN: "Admin", OPERATOR: "Operador" };
@@ -237,6 +238,7 @@ export function ChannelSettingsDialog({
 
   if (!current) return null;
   const isChannel = current.kind === "CHANNEL";
+  const isRecord = current.kind === "RECORD";
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -270,7 +272,9 @@ export function ChannelSettingsDialog({
       <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{isChannel ? `#${current.title}` : current.title}</DialogTitle>
-          <DialogDescription>{isChannel ? (current.isPrivate ? "Canal privado" : "Canal público") : "Mensaje directo"}</DialogDescription>
+          <DialogDescription>
+            {isChannel ? (current.isPrivate ? "Canal privado" : "Canal público") : isRecord ? "Conversación de la ficha" : "Mensaje directo"}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5">
@@ -294,7 +298,7 @@ export function ChannelSettingsDialog({
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <Label>Miembros ({current.members.length})</Label>
+              <Label>{isRecord ? `La siguen (${current.members.length})` : `Miembros (${current.members.length})`}</Label>
               {isChannel && current.canManage && !showAdd && (
                 <Button size="sm" variant="outline" onClick={() => setShowAdd(true)}>
                   Sumar gente
@@ -327,7 +331,14 @@ export function ChannelSettingsDialog({
                 </div>
               </div>
             )}
-            <ul className="divide-y rounded-md border">
+            {isRecord && (
+              <p className="text-xs text-muted-foreground">
+                La lee cualquiera que pueda ver la ficha. Quien escribe o es mencionado la empieza a seguir: le aparece en
+                Canales y le cuenta lo nuevo.
+              </p>
+            )}
+            {current.members.length === 0 && <p className="text-sm text-muted-foreground">Nadie la sigue todavía.</p>}
+            <ul className={cn("divide-y rounded-md border", current.members.length === 0 && "hidden")}>
               {current.members.map((m) => (
                 <li key={m.id} className="flex min-h-11 items-center gap-3 px-3 py-2">
                   <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
@@ -360,7 +371,8 @@ export function ChannelSettingsDialog({
               <Label>Agentes ({current.agents.length})</Label>
               <p className="text-xs text-muted-foreground">
                 Contestan cuando los mencionás con @. Responden con lo que puede ver el rol más bajo de quienes leen esta
-                conversación{current.kind === "CHANNEL" && !current.isPrivate ? " (en un canal público, todo el equipo)" : ""}.
+                conversación
+                {isChannel && !current.isPrivate ? " (en un canal público, todo el equipo)" : isRecord ? " (acá, quienes pueden ver la ficha)" : ""}.
               </p>
               {current.agents.length > 0 && (
                 <ul className="divide-y rounded-md border">
@@ -433,6 +445,21 @@ export function ChannelSettingsDialog({
                   Salir del canal
                 </Button>
               )}
+              {isRecord && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await api(`/api/channels/${current.id}/membership`, { method: "DELETE" });
+                      setCurrent(await api<ChannelDetail>(`/api/channels/${current.id}`));
+                    })
+                  }
+                >
+                  Dejar de seguir
+                </Button>
+              )}
               {isChannel && current.canManage && (
                 <Button
                   variant="outline"
@@ -444,6 +471,23 @@ export function ChannelSettingsDialog({
                   {current.archived ? "Desarchivar" : "Archivar canal"}
                 </Button>
               )}
+            </div>
+          )}
+          {isRecord && !current.isMember && !current.archived && (
+            <div className="border-t pt-4">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await api(`/api/channels/${current.id}/membership`, { method: "POST" });
+                    setCurrent(await api<ChannelDetail>(`/api/channels/${current.id}`));
+                  })
+                }
+              >
+                Seguir esta conversación
+              </Button>
             </div>
           )}
           {current.muted && (

@@ -2,7 +2,8 @@
  * Quién puede qué en Canales (decisión 14 de CANALES.md).
  *
  * - Ver: un canal público lo ve cualquiera del equipo; uno privado y un directo,
- *   solo sus miembros.
+ *   solo sus miembros; la conversación de un registro (Fase 3), quien puede ver
+ *   ese registro.
  * - Escribir: solo los miembros. A un canal público uno se une con un clic.
  * - Crear canales: ADMIN y SUPERADMIN. Mensajes directos: todos.
  * - Administrar un canal (renombrar, sumar o quitar gente, archivar): quien lo
@@ -15,15 +16,53 @@ import { agentOwners } from "@/lib/agents/access";
 
 export const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
-type ChannelLike = { kind: string; isPrivate: boolean; createdById: string; archivedAt?: Date | null };
+type ChannelLike = {
+  kind: string;
+  isPrivate: boolean;
+  createdById: string;
+  archivedAt?: Date | null;
+  recordType?: string | null;
+};
+
+// ─── Conversaciones de registro (Fase 3) ─────────────────────────────────────
+
+export const RECORD_TYPES = ["SALE", "CONTACT", "WARRANTY_CLAIM"] as const;
+export type RecordType = (typeof RECORD_TYPES)[number];
+
+export function isRecordType(x: unknown): x is RecordType {
+  return typeof x === "string" && (RECORD_TYPES as readonly string[]).includes(x);
+}
+
+/**
+ * Quién ve cada tipo de registro, igual que sus pantallas: ventas y reclamos de
+ * garantía, ADMIN y SUPERADMIN; contactos (leads, clientes, revendedores),
+ * todos.
+ */
+export function canSeeRecordType(role: string | undefined, recordType: string | null | undefined): boolean {
+  if (recordType === "CONTACT") return role === "OPERATOR" || role === "ADMIN" || role === "SUPERADMIN";
+  if (recordType === "SALE" || recordType === "WARRANTY_CLAIM") return role === "ADMIN" || role === "SUPERADMIN";
+  return false;
+}
+
+/** Los roles que ven un tipo de registro, para calcular a quién le habla un agente. */
+export function rolesThatSee(recordType: string | null | undefined): string[] {
+  return ["OPERATOR", "ADMIN", "SUPERADMIN"].filter((r) => canSeeRecordType(r, recordType));
+}
 
 export function canCreateChannels(role: string | undefined): boolean {
   return role === "ADMIN" || role === "SUPERADMIN";
 }
 
-export function canSeeChannel(channel: ChannelLike, isMember: boolean): boolean {
+export function canSeeChannel(channel: ChannelLike, isMember: boolean, role?: string): boolean {
+  // La de un registro sigue al registro: si a alguien le bajan el rol, deja de verla aunque la siga.
+  if (channel.kind === "RECORD") return canSeeRecordType(role, channel.recordType);
   if (isMember) return true;
   return channel.kind === "CHANNEL" && !channel.isPrivate;
+}
+
+/** Lo que cualquiera que puede verla puede leer (y por eso un agente responde para todos ellos). */
+export function isOpenConversation(channel: { kind: string; isPrivate: boolean }): boolean {
+  return (channel.kind === "CHANNEL" && !channel.isPrivate) || channel.kind === "RECORD";
 }
 
 export function canManageChannel(channel: ChannelLike, userId: string, role: string | undefined): boolean {

@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { RecordConversationButton } from "@/components/channels/record-conversation";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -501,6 +502,7 @@ export default function SaleDetailPage() {
           </Badge>
           <Badge variant="outline">{saleTypeLabel[sale.type] || sale.type}</Badge>
           {sale.requiresFactura && <Badge variant="outline">Factura</Badge>}
+          <RecordConversationButton recordType="SALE" recordId={sale.id} />
           {isAdmin && sale.status === "PENDING" && (
             <Button size="sm" onClick={() => changeSaleStatus("CONFIRMED")} disabled={statusActionLoading}>
               <CheckCircle2 className="h-4 w-4 mr-1" />

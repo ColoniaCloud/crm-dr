@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildAgentHistory, lowestRole, redactContactData, type ContextRow } from "@/lib/channels/agent-context";
-import { agentBlockedIn } from "@/lib/channels/access";
+import { agentBlockedIn, canSeeChannel, canSeeRecordType, isOpenConversation, rolesThatSee } from "@/lib/channels/access";
 
 describe("redactContactData", () => {
   it("tapa emails, teléfonos y documentos", () => {
@@ -110,5 +110,29 @@ describe("buildAgentHistory", () => {
     expect(String(h[1].content)).not.toContain("0,50");
     expect(String(h[2].content)).not.toContain("$ 100");
     expect(String(h[2].content)).toContain("[Beto] ¿y ahora?");
+  });
+});
+
+describe("conversaciones de registro", () => {
+  const record = (recordType: string) => ({ kind: "RECORD", isPrivate: false, recordType, createdById: "x" });
+
+  it("un contacto lo ve todo el equipo; una venta o un reclamo, de ADMIN para arriba", () => {
+    expect(rolesThatSee("CONTACT")).toEqual(["OPERATOR", "ADMIN", "SUPERADMIN"]);
+    expect(rolesThatSee("SALE")).toEqual(["ADMIN", "SUPERADMIN"]);
+    expect(rolesThatSee("WARRANTY_CLAIM")).toEqual(["ADMIN", "SUPERADMIN"]);
+    expect(rolesThatSee("OTRA_COSA")).toEqual([]);
+  });
+
+  it("la conversación sigue al registro, la siga uno o no", () => {
+    expect(canSeeChannel(record("SALE"), true, "OPERATOR")).toBe(false);
+    expect(canSeeChannel(record("SALE"), false, "ADMIN")).toBe(true);
+    expect(canSeeChannel(record("CONTACT"), false, "OPERATOR")).toBe(true);
+    expect(canSeeRecordType(undefined, "CONTACT")).toBe(false);
+  });
+
+  it("es abierta: un agente con dueños no entra", () => {
+    expect(isOpenConversation({ kind: "RECORD", isPrivate: false })).toBe(true);
+    expect(isOpenConversation({ kind: "CHANNEL", isPrivate: true })).toBe(false);
+    expect(agentBlockedIn({ kind: "COLLECTIONS", visibleToUserIds: ["a"] }, ["a"], isOpenConversation({ kind: "RECORD", isPrivate: false }))).not.toBeNull();
   });
 });

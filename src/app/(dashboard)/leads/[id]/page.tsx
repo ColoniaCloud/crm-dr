@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { RecordConversationButton } from "@/components/channels/record-conversation";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -600,6 +601,7 @@ export default function LeadDetailPage() {
         </div>
 
         <div className="flex gap-2 flex-wrap">
+          {!editMode && <RecordConversationButton recordType="CONTACT" recordId={lead.id} />}
           {editMode ? (
             <>
               <Button variant="outline" size="sm" onClick={() => { setEditMode(false); populateForm(lead); setError(""); }}>

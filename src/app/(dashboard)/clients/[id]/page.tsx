@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { RecordConversationButton } from "@/components/channels/record-conversation";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -354,6 +355,7 @@ export default function ClientDetailPage() {
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          {!editMode && <RecordConversationButton recordType="CONTACT" recordId={clientId} />}
           {editMode ? (
             <>
               <Button size="sm" onClick={handleSaveEdit} disabled={saving}>

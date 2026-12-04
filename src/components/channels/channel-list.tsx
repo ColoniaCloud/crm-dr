@@ -3,14 +3,15 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { BellOff, ChevronRight, Hash, Lock, Plus, Search, User } from "@/components/icons";
+import { BellOff, ChevronRight, Hash, Lock, MessageSquare, Plus, Search, User } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import type { ChannelSummary } from "@/lib/channels/types";
 import { fold, when } from "./api";
 
 /**
- * La columna izquierda: canales donde uno está, mensajes directos, y abajo los
- * canales públicos a los que todavía no se unió ("Explorar").
+ * La columna izquierda: canales donde uno está, mensajes directos, las
+ * conversaciones de fichas que sigue ("Registros") y abajo los canales públicos
+ * a los que todavía no se unió ("Explorar").
  */
 export function ChannelList({
   channels,
@@ -38,6 +39,7 @@ export function ChannelList({
 
   const mine = channels.filter((c) => c.kind === "CHANNEL" && c.isMember && match(c));
   const directs = channels.filter((c) => c.kind === "DIRECT" && match(c));
+  const records = channels.filter((c) => c.kind === "RECORD" && match(c));
   const explore = channels.filter((c) => c.kind === "CHANNEL" && !c.isMember && match(c));
 
   return (
@@ -84,6 +86,14 @@ export function ChannelList({
             <Row key={c.id} channel={c} selected={selected === c.id} onSelect={onSelect} />
           ))}
         </Section>
+
+        {records.length > 0 && (
+          <Section title="Registros">
+            {records.map((c) => (
+              <Row key={c.id} channel={c} selected={selected === c.id} onSelect={onSelect} />
+            ))}
+          </Section>
+        )}
 
         {explore.length > 0 && (
           <div className="mt-2 px-2">
@@ -150,7 +160,7 @@ function Row({
   onSelect: (id: string) => void;
 }) {
   const unread = c.unread > 0 && !c.muted;
-  const Icon = c.kind === "DIRECT" ? User : c.isPrivate ? Lock : Hash;
+  const Icon = c.kind === "RECORD" ? MessageSquare : c.kind === "DIRECT" ? User : c.isPrivate ? Lock : Hash;
   return (
     <li>
       <button

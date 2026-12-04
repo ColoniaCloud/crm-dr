@@ -17,6 +17,8 @@ export interface ChannelSummary {
   mentions: number;
   memberCount: number;
   lastMessageAt: string | null;
+  /** Solo en la conversación de un registro: "SALE" | "CONTACT" | "WARRANTY_CLAIM". */
+  recordType: string | null;
 }
 
 export interface ChannelMemberDto {
@@ -43,7 +45,9 @@ export interface ChannelDetail extends ChannelSummary {
   createdById: string;
   /** Archivado: se puede leer, no escribir. */
   archived: boolean;
-  /** Agentes sumados: se los menciona con @ (Fase 2). */
+  /** La ficha del registro, si es la conversación de uno (Fase 3). */
+  recordHref: string | null;
+  /** Agentes sumados: se los menciona con @ (Fase 2). En un registro, todos los que quien mira puede mencionar. */
   agents: ChannelAgentDto[];
   /** Agentes que quien mira podría sumar (los que configura y pueden estar acá). */
   addableAgents: ChannelAgentDto[];

@@ -2,7 +2,8 @@ import { Prisma, type Agent } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { agentOwners, canChatWithAgent, canConfigureAgents } from "@/lib/agents/access";
-import { agentBlockedIn } from "@/lib/channels/access";
+import { agentBlockedIn, isOpenConversation, type RecordType } from "@/lib/channels/access";
+import { recordAudienceRole, recordContext } from "@/lib/channels/records";
 import { checkBudgetAfterSpend } from "@/lib/agents/budget";
 import { kindInfo } from "@/lib/agents/catalog";
 import { runAgentChat } from "@/lib/agents/chat";
@@ -38,12 +39,19 @@ const log = createLogger("channels/agents");
 export const STALE_PENDING_MS = 5 * 60 * 1000;
 
 type Actor = { userId: string; name: string; role: string };
-type ChannelForAgents = { id: string; kind: string; isPrivate: boolean; members: { userId: string }[] };
+type ChannelForAgents = {
+  id: string;
+  kind: string;
+  isPrivate: boolean;
+  recordType?: string | null;
+  members: { userId: string }[];
+};
 
-const isPublicChannel = (c: { kind: string; isPrivate: boolean }) => c.kind === "CHANNEL" && !c.isPrivate;
+const isPublicChannel = isOpenConversation;
 
-/** Rol más bajo de quienes pueden leer la conversación. */
+/** Rol más bajo de quienes pueden leer la conversación. En un registro, de quienes ven ese registro. */
 export async function audienceRoleFor(c: ChannelForAgents): Promise<string> {
+  if (c.kind === "RECORD") return recordAudienceRole(c.recordType ?? null);
   const users = await prisma.user.findMany({
     where: isPublicChannel(c) ? { deletedAt: null } : { id: { in: c.members.map((m) => m.userId) } },
     select: { role: true },
@@ -51,11 +59,28 @@ export async function audienceRoleFor(c: ChannelForAgents): Promise<string> {
   return lowestRole(users.map((u) => u.role));
 }
 
+/**
+ * En la conversación de un registro no se suman agentes: se puede mencionar a
+ * cualquiera con el que quien escribe pueda chatear, salvo los que no entran a
+ * conversaciones abiertas (privados y el Supervisor).
+ */
+export async function mentionableRecordAgents(viewer: Actor): Promise<Agent[]> {
+  const all = await prisma.agent.findMany({ orderBy: { name: "asc" } });
+  return all.filter((a) => canChatWithAgent(viewer.role, a, viewer.userId) && !agentBlockedIn(a, [], true));
+}
+
 /** Los agentes de la conversación y los que quien mira podría sumar. */
 export async function agentsForViewer(
   c: ChannelForAgents,
   viewer: Actor
 ): Promise<{ agents: ChannelAgentDto[]; addableAgents: ChannelAgentDto[] }> {
+  if (c.kind === "RECORD") {
+    const agents = await mentionableRecordAgents(viewer);
+    return {
+      agents: agents.map((a) => ({ id: a.id, name: a.name, kindLabel: kindInfo(a.kind).label, canMention: true, canRemove: false })),
+      addableAgents: [],
+    };
+  }
   const [links, all] = await Promise.all([
     prisma.channelAgent.findMany({ where: { channelId: c.id }, select: { agentId: true }, orderBy: { createdAt: "asc" } }),
     prisma.agent.findMany({ orderBy: { name: "asc" } }),
@@ -188,8 +213,10 @@ export async function runAgentReply(messageId: string): Promise<void> {
       where: { id: trigger.authorUserId },
       select: { id: true, name: true, role: true, deletedAt: true },
     });
-    const linked = await prisma.channelAgent.findFirst({ where: { channelId: channel.id, agentId: agent.id }, select: { id: true } });
-    if (!linked) return void (await fail(msg.id, `${agent.name} ya no está en esta conversación.`));
+    if (channel.kind !== "RECORD") {
+      const linked = await prisma.channelAgent.findFirst({ where: { channelId: channel.id, agentId: agent.id }, select: { id: true } });
+      if (!linked) return void (await fail(msg.id, `${agent.name} ya no está en esta conversación.`));
+    }
     if (!actorUser || actorUser.deletedAt || !canChatWithAgent(actorUser.role, agent, actorUser.id)) {
       return void (await fail(msg.id, "Quien lo mencionó ya no puede chatear con este agente."));
     }
@@ -213,10 +240,22 @@ export async function runAgentReply(messageId: string): Promise<void> {
     const history = buildAgentHistory(rows, agent.id, await mentionNames(rows.map((r) => r.content)), audienceRole);
     if (!history.length) return void (await fail(msg.id, "No encontré el mensaje que me mencionaba."));
 
-    const readers = isPublicChannel(channel)
-      ? "cualquiera del equipo (es un canal público)"
-      : `${channel.members.length} ${channel.members.length === 1 ? "persona" : "personas"}`;
-    const where = channel.kind === "DIRECT" ? "un mensaje directo del equipo" : `el canal #${channel.name}`;
+    const record =
+      channel.kind === "RECORD" && channel.recordType && channel.recordId
+        ? await recordContext(channel.recordType as RecordType, channel.recordId, audienceRole)
+        : null;
+    const readers =
+      channel.kind === "RECORD"
+        ? "cualquiera del equipo que pueda ver este registro"
+        : isPublicChannel(channel)
+          ? "cualquiera del equipo (es un canal público)"
+          : `${channel.members.length} ${channel.members.length === 1 ? "persona" : "personas"}`;
+    const where =
+      channel.kind === "DIRECT"
+        ? "un mensaje directo del equipo"
+        : channel.kind === "RECORD"
+          ? `la conversación de ${channel.name} (una ficha del CRM)`
+          : `el canal #${channel.name}`;
     const hoy = new Date().toLocaleDateString("es-AR", {
       timeZone: "America/Argentina/Buenos_Aires",
       weekday: "long", year: "numeric", month: "long", day: "numeric",
@@ -234,6 +273,12 @@ export async function runAgentReply(messageId: string): Promise<void> {
           `Lo que digas lo puede leer alguien con rol ${audienceRole}: no des nada que ese rol no vea, aunque quien pregunta sí lo vea. Si te piden algo así, decí que lo pregunten en tu chat propio, en Agentes.`,
           "Los datos de contacto que escribió la gente aparecen tapados ([email], [teléfono], [documento]); no intentes adivinarlos.",
           "Sé más breve que en tu chat propio: es una conversación de equipo.",
+          ...(record
+            ? [
+                `La conversación es sobre este registro (datos al momento de responder, sin datos de contacto):
+${record}`,
+              ]
+            : []),
         ],
       },
     });

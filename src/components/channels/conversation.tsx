@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,8 +11,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ArrowLeft, BellOff, Hash, Loader2, Lock, Settings2, User, Users } from "@/components/icons";
+import { ArrowLeft, BellOff, ExternalLink, Hash, Loader2, Lock, MessageSquare, Settings2, User, Users } from "@/components/icons";
+import { canSeeRecordType } from "@/lib/channels/access";
 import type { ChannelDetail, ChannelMessageDto, MessagesPage } from "@/lib/channels/types";
+import { cn } from "@/lib/utils";
 import { api, type TeamUser } from "./api";
 import { Composer } from "./composer";
 import { MessageItem } from "./message-item";
@@ -46,6 +49,7 @@ export function Conversation({
   onBack,
   onChanged,
   onOpenSettings,
+  embedded = false,
 }: {
   channelId: string;
   meId: string;
@@ -54,6 +58,8 @@ export function Conversation({
   /** Algo cambió que la lista tiene que reflejar (leído, mensaje propio, unirse). */
   onChanged: () => void;
   onOpenSettings: (detail: ChannelDetail) => void;
+  /** Abierta desde la ficha del registro (panel lateral): sin "volver" ni link a la ficha. */
+  embedded?: boolean;
 }) {
   const [detail, setDetail] = useState<ChannelDetail | null>(null);
   const [messages, setMessages] = useState<ChannelMessageDto[]>([]);
@@ -179,6 +185,8 @@ export function Conversation({
       setMessages((prev) => merge(prev, [m, ...replies]));
       // Los nombres de las menciones nuevas vienen en la próxima consulta; mientras, del equipo y los agentes.
       setNames((prev) => ({ ...mentionableNames, ...prev }));
+      // En un registro, escribir es empezar a seguirlo.
+      if (!isMember.current) void loadDetail();
       onChanged();
       return true;
     } catch (e) {
@@ -242,20 +250,29 @@ export function Conversation({
   // Y a los agentes sumados con los que quien escribe puede chatear (decisión 7), primero.
   const candidates = useMemo(() => {
     if (!detail) return [];
-    const pool = detail.kind === "CHANNEL" && !detail.isPrivate ? team : detail.members;
+    // En un registro, a cualquiera que pueda ver ese tipo de registro.
+    const pool =
+      detail.kind === "RECORD"
+        ? team.filter((u) => canSeeRecordType(u.role, detail.recordType))
+        : detail.kind === "CHANNEL" && !detail.isPrivate
+          ? team
+          : detail.members;
     const agents: TeamUser[] = detail.agents.filter((a) => a.canMention).map((a) => ({ id: a.id, name: a.name, role: "AGENT" }));
     return [...agents, ...pool.filter((u) => u.id !== meId)];
   }, [detail, team, meId]);
 
-  const Icon = detail?.kind === "DIRECT" ? User : detail?.isPrivate ? Lock : Hash;
+  const isRecord = detail?.kind === "RECORD";
+  const Icon = isRecord ? MessageSquare : detail?.kind === "DIRECT" ? User : detail?.isPrivate ? Lock : Hash;
   const archived = detail?.archived ?? false;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-2 border-b px-3 py-2">
-        <Button variant="ghost" size="icon" className="md:hidden" onClick={onBack} aria-label="Volver a la lista">
-          <ArrowLeft />
-        </Button>
+      <header className={cn("flex items-center gap-2 border-b px-3 py-2", embedded && "pr-12")}>
+        {!embedded && (
+          <Button variant="ghost" size="icon" className="md:hidden" onClick={onBack} aria-label="Volver a la lista">
+            <ArrowLeft />
+          </Button>
+        )}
         <Icon className="size-5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 truncate font-medium">
@@ -264,22 +281,39 @@ export function Conversation({
           </p>
           {detail && (
             <p className="truncate text-xs text-muted-foreground">
-              {detail.description ||
-                (detail.kind === "DIRECT"
-                  ? "Mensaje directo"
-                  : `${detail.memberCount} ${detail.memberCount === 1 ? "miembro" : "miembros"}`)}
+              {isRecord
+                ? `Conversación de la ficha · ${
+                    detail.memberCount === 0
+                      ? "nadie la sigue todavía"
+                      : `${detail.memberCount} ${detail.memberCount === 1 ? "persona la sigue" : "personas la siguen"}`
+                  }`
+                : detail.description ||
+                  (detail.kind === "DIRECT"
+                    ? "Mensaje directo"
+                    : `${detail.memberCount} ${detail.memberCount === 1 ? "miembro" : "miembros"}`)}
             </p>
           )}
         </div>
+        {detail && isRecord && !embedded && detail.recordHref && (
+          <Button variant="outline" size="sm" asChild>
+            <Link href={detail.recordHref}>
+              <ExternalLink />
+              <span className="hidden sm:inline">Ver ficha</span>
+              <span className="sr-only sm:hidden">Ver la ficha</span>
+            </Link>
+          </Button>
+        )}
         {detail && (
           <Button
             variant="outline"
             size="sm"
             onClick={() => onOpenSettings(detail)}
-            aria-label={detail.kind === "DIRECT" ? "Miembros y opciones" : "Miembros y opciones del canal"}
+            aria-label={
+              detail.kind === "CHANNEL" ? "Miembros y opciones del canal" : isRecord ? "Quiénes la siguen y opciones" : "Miembros y opciones"
+            }
           >
-            {detail.kind === "DIRECT" ? <Users /> : <Settings2 />}
-            <span className="hidden sm:inline">{detail.kind === "DIRECT" ? "Opciones" : "Canal"}</span>
+            {detail.kind === "CHANNEL" ? <Settings2 /> : <Users />}
+            <span className="hidden sm:inline">{detail.kind === "CHANNEL" ? "Canal" : "Opciones"}</span>
           </Button>
         )}
       </header>
@@ -308,7 +342,12 @@ export function Conversation({
         )}
         {detail && messages.length === 0 && (
           <div className="px-4 py-10 text-center text-sm text-muted-foreground">
-            {detail.kind === "DIRECT" ? (
+            {isRecord ? (
+              <p>
+                Todavía no hay mensajes sobre <span className="font-medium text-foreground">{detail.title}</span>. Lo que
+                escribas queda en la ficha: mencioná con @ a alguien del equipo o a un agente.
+              </p>
+            ) : detail.kind === "DIRECT" ? (
               <p>Empezá la conversación con {detail.title}.</p>
             ) : (
               <p>
@@ -356,7 +395,7 @@ export function Conversation({
           <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
             Este canal está archivado: se puede leer, pero no escribir.
           </p>
-        ) : detail && !detail.isMember ? (
+        ) : detail && !detail.isMember && !isRecord ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted px-3 py-2">
             <p className="text-sm text-muted-foreground">Estás viendo #{detail.title}. Uníte para escribir.</p>
             <Button size="sm" onClick={() => void join()} disabled={joining}>
@@ -371,13 +410,18 @@ export function Conversation({
             disabled={!detail || archived}
             placeholder={
               detail
-                ? detail.kind === "DIRECT"
+                ? isRecord
+                  ? `Escribí sobre ${detail.title} · @ para mencionar a alguien o a un agente`
+                  : detail.kind === "DIRECT"
                   ? `Escribile a ${detail.title}`
                   : `Escribí en #${detail.title} · @ para mencionar${detail.agents.some((a) => a.canMention) ? " a alguien o a un agente" : ""}`
                 : "Cargando…"
             }
             onSubmit={send}
           />
+        )}
+        {isRecord && !detail?.isMember && !archived && (
+          <p className="text-xs text-muted-foreground">Al escribir, empezás a seguir esta conversación y te avisa lo nuevo.</p>
         )}
       </footer>
 

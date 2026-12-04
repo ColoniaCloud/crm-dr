@@ -7,13 +7,16 @@ import {
   canEditMessage,
   canManageChannel,
   canSeeChannel,
+  canSeeRecordType,
   directKeyFor,
+  type RecordType,
   normalizeChannelName,
 } from "@/lib/channels/access";
 import { MAX_MESSAGE_LENGTH } from "@/lib/channels/limits";
 import { ChannelError } from "@/lib/channels/errors";
 import { canApproveAgentActions, canChatWithAgent, canConfigureAgents } from "@/lib/agents/access";
-import { STALE_PENDING_MS, agentsForViewer, linkedAgentIds, queueAgentReplies } from "@/lib/channels/agents";
+import { STALE_PENDING_MS, agentsForViewer, linkedAgentIds, mentionableRecordAgents, queueAgentReplies } from "@/lib/channels/agents";
+import { loadRecord } from "@/lib/channels/records";
 import { mentionedIds, plainText } from "@/lib/channels/mentions";
 import type {
   AgentCardDto,
@@ -26,7 +29,8 @@ import type {
 
 /**
  * Canales: el chat del equipo dentro del CRM (CANALES.md). Fase 1: personas;
- * Fase 2: agentes que contestan cuando se los menciona (ver `agents.ts`). Las rutas de `/api/channels` son finas: validan la sesión y llaman
+ * Fase 2: agentes que contestan cuando se los menciona (ver `agents.ts`); Fase 3:
+ * la conversación de una venta, un contacto o un reclamo (ver `records.ts`). Las rutas de `/api/channels` son finas: validan la sesión y llaman
  * acá. Todo lo que decide permisos pasa por `access.ts`.
  */
 
@@ -89,6 +93,7 @@ function summarize(
   const others = c.members.filter((m) => m.userId !== viewer.userId).map((m) => m.user.name);
   const title =
     c.kind === "DIRECT" ? (others.length ? others.join(", ") : `${viewer.name} (vos)`) : (c.name ?? "sin-nombre");
+  // En un registro, "miembro" es quien la sigue: escribió o la abrió para escribir.
   const n = counts.get(c.id);
   return {
     id: c.id,
@@ -102,6 +107,7 @@ function summarize(
     mentions: n?.mentions ?? 0,
     memberCount: c.members.length,
     lastMessageAt: c.lastMessageAt?.toISOString() ?? null,
+    recordType: c.recordType,
   };
 }
 
@@ -118,22 +124,28 @@ export async function listChannels(viewer: Viewer): Promise<ChannelSummary[]> {
     prisma.channel.findMany({
       where: {
         archivedAt: null,
-        kind: { in: ["CHANNEL", "DIRECT"] },
-        OR: [{ members: { some: { userId: viewer.userId } } }, { kind: "CHANNEL", isPrivate: false }],
+        OR: [
+          { kind: { in: ["CHANNEL", "DIRECT"] }, members: { some: { userId: viewer.userId } } },
+          { kind: "CHANNEL", isPrivate: false },
+          // Las de registros, solo las que sigue y mientras pueda ver ese tipo de registro.
+          { kind: "RECORD", members: { some: { userId: viewer.userId } } },
+        ],
       },
       include: membersInclude,
       orderBy: [{ lastMessageAt: "desc" }, { createdAt: "desc" }],
     }),
     unreadByChannel(viewer.userId),
   ]);
-  return channels.map((c) => summarize(c, viewer, counts));
+  return channels
+    .filter((c) => canSeeChannel(c, c.members.some((m) => m.userId === viewer.userId), viewer.role))
+    .map((c) => summarize(c, viewer, counts));
 }
 
 /** El canal, si quien mira lo puede ver; si no, 404 (no se dice que existe). */
 async function loadVisible(channelId: string, viewer: Viewer): Promise<ChannelWithMembers> {
   const c = await prisma.channel.findUnique({ where: { id: channelId }, include: membersInclude });
   const isMember = Boolean(c?.members.some((m) => m.userId === viewer.userId));
-  if (!c || !canSeeChannel(c, isMember)) throw new ChannelError(404, "No existe ese canal");
+  if (!c || !canSeeChannel(c, isMember, viewer.role)) throw new ChannelError(404, "No existe ese canal");
   return c;
 }
 
@@ -154,6 +166,7 @@ export async function getChannel(channelId: string, viewer: Viewer): Promise<Cha
     canManage: canManageChannel(c, viewer.userId, viewer.role),
     createdById: c.createdById,
     archived: Boolean(c.archivedAt),
+    recordHref: c.kind === "RECORD" && c.recordType && c.recordId ? ((await loadRecord(c.recordType as RecordType, c.recordId))?.href ?? null) : null,
     ...agents,
   };
 }
@@ -327,7 +340,7 @@ export async function joinChannel(channelId: string, viewer: Viewer): Promise<vo
 
 export async function leaveChannel(channelId: string, viewer: Viewer): Promise<void> {
   const c = await loadVisible(channelId, viewer);
-  if (c.kind !== "CHANNEL") throw new ChannelError(400, "De un mensaje directo no se sale");
+  if (c.kind === "DIRECT") throw new ChannelError(400, "De un mensaje directo no se sale");
   await prisma.channelMember.deleteMany({ where: { channelId, userId: viewer.userId } });
 }
 
@@ -407,9 +420,22 @@ type Mentions = { userIds: string[]; agentIds: string[] };
  * directo, solo sus miembros; en uno público, cualquiera activo) y los agentes
  * sumados a la conversación.
  */
-async function validMentions(c: ChannelWithMembers, content: string): Promise<Mentions> {
+async function validMentions(c: ChannelWithMembers, content: string, viewer: Viewer): Promise<Mentions> {
   const ids = mentionedIds(content);
   if (!ids.length) return { userIds: [], agentIds: [] };
+  if (c.kind === "RECORD") {
+    // En un registro no se suman agentes: vale cualquiera que quien escribe pueda mencionar.
+    const agents = new Set((await mentionableRecordAgents(viewer)).map((a) => a.id));
+    const people = ids.filter((id) => !agents.has(id));
+    const users = await prisma.user.findMany({
+      where: { id: { in: people }, deletedAt: null },
+      select: { id: true, role: true },
+    });
+    return {
+      userIds: users.filter((u) => canSeeRecordType(u.role, c.recordType)).map((u) => u.id),
+      agentIds: ids.filter((id) => agents.has(id)),
+    };
+  }
   const linked = await linkedAgentIds(c.id);
   const agentIds = ids.filter((id) => linked.has(id));
   const people = ids.filter((id) => !linked.has(id));
@@ -439,7 +465,7 @@ async function notify(
   const preview = plainText(content, names);
   const short = escapeHtml(preview.length > 140 ? `${preview.slice(0, 140)}…` : preview);
   const link = channelLink(c.id);
-  const where = c.kind === "DIRECT" ? "un mensaje directo" : `#${c.name}`;
+  const where = c.kind === "DIRECT" ? "un mensaje directo" : c.kind === "RECORD" ? `la conversación de ${c.name}` : `#${c.name}`;
 
   const mentioned = newMentions.filter((id) => id !== viewer.userId);
   const rows: Prisma.NotificationCreateManyInput[] = mentioned.map((userId) => ({
@@ -480,11 +506,22 @@ export async function postMessage(
 ): Promise<{ message: ChannelMessageDto; replies: ChannelMessageDto[]; replyIds: string[] }> {
   const c = await loadVisible(channelId, viewer);
   if (c.archivedAt) throw new ChannelError(409, "El canal está archivado");
-  if (!c.members.some((m) => m.userId === viewer.userId)) {
-    throw new ChannelError(403, "Uníte al canal para escribir");
-  }
   const content = cleanContent(rawContent);
-  const mentions = await validMentions(c, content);
+  if (!c.members.some((m) => m.userId === viewer.userId)) {
+    if (c.kind !== "RECORD") throw new ChannelError(403, "Uníte al canal para escribir");
+    // Escribir en la conversación de un registro es empezar a seguirla.
+    await prisma.channelMember.create({ data: { channelId, userId: viewer.userId } });
+    c.members.push({ userId: viewer.userId, muted: false, user: { name: viewer.name } });
+  }
+  const mentions = await validMentions(c, content, viewer);
+  if (c.kind === "RECORD") {
+    // A quien mencionan en la conversación de un registro, la empieza a seguir: así la ve en /canales,
+    // con la mención como lo primero sin leer.
+    const nuevos = mentions.userIds.filter((id) => !c.members.some((m) => m.userId === id));
+    if (nuevos.length) {
+      await prisma.channelMember.createMany({ data: nuevos.map((userId) => ({ channelId, userId, lastReadAt: new Date(Date.now() - 1) })) });
+    }
+  }
 
   const now = new Date();
   const [message] = await prisma.$transaction([
@@ -529,7 +566,7 @@ export async function editMessage(
     throw new ChannelError(403, "Solo podés editar tus mensajes, y hasta 15 minutos después de mandarlos");
   }
   const content = cleanContent(rawContent);
-  const mentions = await validMentions(c, content);
+  const mentions = await validMentions(c, content, viewer);
   const before = new Set<string>(((m.mentions as { userIds?: string[] } | null)?.userIds) ?? []);
   // Editar no vuelve a llamar a un agente: para eso, un mensaje nuevo.
 
@@ -557,6 +594,7 @@ export async function deleteMessage(channelId: string, messageId: string, viewer
 export async function channelForAgents(channelId: string, viewer: Viewer): Promise<ChannelWithMembers> {
   const c = await loadVisible(channelId, viewer);
   if (c.archivedAt) throw new ChannelError(409, "El canal está archivado");
+  if (c.kind === "RECORD") throw new ChannelError(400, "En la conversación de un registro no se suman agentes: se los menciona directamente");
   const isMember = c.members.some((m) => m.userId === viewer.userId);
   if (!isMember && !canManageChannel(c, viewer.userId, viewer.role)) {
     throw new ChannelError(403, "Uníte a la conversación para sumar o quitar agentes");
@@ -572,3 +610,62 @@ export async function messageDto(channelId: string, messageId: string, viewer: V
   const [dto] = await toDtos([m], viewer);
   return dto;
 }
+
+// ─── Conversaciones de registro (Fase 3) ────────────────────────────────────
+
+async function findRecordChannel(type: RecordType, id: string) {
+  return prisma.channel.findFirst({
+    where: { kind: "RECORD", recordType: type, recordId: id },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+}
+
+async function checkRecord(type: RecordType, id: string, viewer: Viewer) {
+  if (!canSeeRecordType(viewer.role, type)) throw new ChannelError(404, "No existe ese registro");
+  const record = await loadRecord(type, id);
+  if (!record) throw new ChannelError(404, "No existe ese registro o no tiene conversación");
+  return record;
+}
+
+/** Para el botón de la ficha: la conversación del registro (si ya existe) y sus no leídos. */
+export async function recordConversationStatus(
+  type: RecordType,
+  id: string,
+  viewer: Viewer
+): Promise<{ id: string | null; messages: number; unread: number; following: boolean }> {
+  await checkRecord(type, id, viewer);
+  const found = await findRecordChannel(type, id);
+  if (!found) return { id: null, messages: 0, unread: 0, following: false };
+  const [messages, member, counts] = await Promise.all([
+    prisma.channelMessage.count({ where: { channelId: found.id, deletedAt: null, parentId: null } }),
+    prisma.channelMember.findFirst({ where: { channelId: found.id, userId: viewer.userId }, select: { id: true } }),
+    unreadByChannel(viewer.userId),
+  ]);
+  return { id: found.id, messages, unread: counts.get(found.id)?.unread ?? 0, following: Boolean(member) };
+}
+
+/**
+ * La conversación del registro: la que ya existe o una nueva, sin miembros (se
+ * sigue al escribir). Sin índice único (ver el schema): si dos la crean a la vez
+ * queda la más vieja y la otra se borra.
+ */
+export async function openRecordConversation(type: RecordType, id: string, viewer: Viewer): Promise<{ id: string }> {
+  const record = await checkRecord(type, id, viewer);
+  const found = await findRecordChannel(type, id);
+  if (found) {
+    await prisma.channel.update({ where: { id: found.id }, data: { name: record.title } });
+    return found;
+  }
+  const created = await prisma.channel.create({
+    data: { kind: "RECORD", recordType: type, recordId: id, name: record.title, createdById: viewer.userId },
+    select: { id: true },
+  });
+  const first = await findRecordChannel(type, id);
+  if (first && first.id !== created.id) {
+    await prisma.channel.delete({ where: { id: created.id } }).catch(() => {});
+    return first;
+  }
+  return created;
+}
+
