@@ -66,6 +66,7 @@ import {
   Flag02Icon,
   FloppyDiskIcon,
   Globe02Icon,
+  HashtagIcon,
   HeadphonesIcon,
   Image01Icon,
   ImageAdd01Icon,
@@ -193,6 +194,7 @@ export const Boxes = hugeicon(PackageIcon, "Boxes");
 export const Brain = hugeicon(AiBrain01Icon, "Brain");
 export const Building2 = hugeicon(Building03Icon, "Building2");
 export const Gavel = hugeicon(AuctionIcon, "Gavel");
+export const Hash = hugeicon(HashtagIcon, "Hash");
 export const Calendar = hugeicon(Calendar03Icon, "Calendar");
 export const CalendarCheck = hugeicon(CalendarCheckIn01Icon, "CalendarCheck");
 export const CalendarClock = hugeicon(CalendarLock01Icon, "CalendarClock");

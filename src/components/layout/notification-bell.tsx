@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { Bell, BellDot, CheckCheck, CalendarDays, Phone, ArrowRight } from "@/components/icons";
+import { Bell, BellDot, CheckCheck, CalendarDays, Phone, ArrowRight, MessageSquare } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -136,7 +136,8 @@ export function NotificationBell() {
               </div>
             ) : (
               notifs.map((n) => {
-                const Icon = n.type === "VISIT_ASSIGNED" ? CalendarDays : Phone;
+                const isChannel = n.type.startsWith("CHANNEL_");
+                const Icon = isChannel ? MessageSquare : n.type === "VISIT_ASSIGNED" ? CalendarDays : Phone;
                 const content = (
                   <div
                     key={n.id}
@@ -148,7 +149,7 @@ export function NotificationBell() {
                   >
                     <div className={cn(
                       "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-icon-chip",
-                      n.type === "VISIT_ASSIGNED" ? "text-green-700 dark:text-green-400" : "text-blue-700 dark:text-blue-400"
+                      isChannel ? "text-primary" : n.type === "VISIT_ASSIGNED" ? "text-green-700 dark:text-green-400" : "text-blue-700 dark:text-blue-400"
                     )}>
                       <Icon className="h-4 w-4" />
                     </div>

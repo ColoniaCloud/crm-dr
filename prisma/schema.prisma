@@ -262,6 +262,7 @@ model User {
   recurringExpenses           RecurringExpense[]          @relation("RecurringExpenseCreatedBy")
   peruContacts                PeruContact[]               @relation("PeruContactCreatedBy")
   distributorInvites          DistributorInvite[]         @relation("DistributorInviteCreatedBy")
+  channelMemberships          ChannelMember[]
 
   @@map("users")
 }
@@ -3263,4 +3264,107 @@ model TenderOpportunity {
   @@index([relevance])
   @@index([firstSeenAt])
   @@map("tender_opportunities")
+}
+
+// ─── Canales: chat del equipo (ver CANALES.md en la raíz de POLARIZADOS) ─────
+//
+// Canales (#ventas), mensajes directos y, más adelante, conversaciones pegadas a
+// un registro. Todo es un Channel con distinto `kind`.
+//
+// Sin @unique ni @@unique a propósito: `prisma db push` pide --accept-data-loss
+// por cualquier índice único nuevo y el deploy del VPS se queda en la versión
+// anterior. Lo que tiene que ser único (el nombre de un canal, el directo entre
+// las mismas personas) lo controla src/lib/channels/.
+
+enum ChannelKind {
+  CHANNEL
+  DIRECT
+  RECORD
+}
+
+enum ChannelMessageStatus {
+  DONE
+  PENDING
+  FAILED
+}
+
+model Channel {
+  id            String      @id @default(cuid())
+  kind          ChannelKind
+  /// Solo CHANNEL: "ventas", sin #. Único entre los canales no archivados (en código).
+  name          String?
+  description   String?     @db.Text
+  isPrivate     Boolean     @default(false)
+  /// Solo DIRECT: ids de los miembros ordenados y unidos por coma. Sirve para
+  /// encontrar el directo que ya existe entre esas mismas personas.
+  directKey     String?     @db.VarChar(512)
+  /// Solo RECORD (Fase 3): "SALE" | "CONTACT" | "WARRANTY_CLAIM" y su id.
+  recordType    String?
+  recordId      String?
+  archivedAt    DateTime?
+  createdById   String
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  /// Fecha del último mensaje, para ordenar la lista sin agregar.
+  lastMessageAt DateTime?
+
+  members  ChannelMember[]
+  messages ChannelMessage[]
+
+  @@index([kind, archivedAt])
+  @@index([directKey])
+  @@index([recordType, recordId])
+  @@map("channels")
+}
+
+model ChannelMember {
+  id         String    @id @default(cuid())
+  channelId  String
+  channel    Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadAt DateTime?
+  muted      Boolean   @default(false)
+  joinedAt   DateTime  @default(now())
+
+  @@index([channelId, userId])
+  @@index([userId])
+  @@map("channel_members")
+}
+
+model ChannelMessage {
+  id            String               @id @default(cuid())
+  channelId     String
+  channel       Channel              @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  /// Respuesta dentro de un hilo: id del mensaje que lo abrió (Fase 2).
+  parentId      String?
+  /// Uno de los dos: lo escribió una persona o un agente (Fase 2).
+  authorUserId  String?
+  authorAgentId String?
+  /// Nombre copiado al escribir, para no consultar User/Agent al dibujar.
+  authorName    String
+  /// Las menciones van como <@idDeUsuario>; la pantalla las cambia por el nombre.
+  content       String               @db.Text
+  status        ChannelMessageStatus @default(DONE)
+  /// { "userIds": [...] } — a quién menciona, para notificar y contar menciones sin leer.
+  mentions      Json?
+  /// Tarjetas del agente (Fase 2).
+  attachments   Json?
+  /// Rol más bajo del canal con el que respondió un agente (Fase 2).
+  audienceRole  String?
+  error         String?              @db.Text
+  inputTokens   Int                  @default(0)
+  outputTokens  Int                  @default(0)
+  costUsd       Decimal              @default(0) @db.Decimal(10, 6)
+  editedAt      DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime             @default(now())
+  /// Cambia al editar o borrar: la pantalla pide "lo que cambió desde" esta fecha.
+  updatedAt     DateTime             @updatedAt
+
+  @@index([channelId, createdAt])
+  @@index([channelId, updatedAt])
+  @@index([parentId, createdAt])
+  @@index([authorAgentId, createdAt])
+  @@map("channel_messages")
 }

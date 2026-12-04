@@ -1,0 +1,381 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ArrowLeft, BellOff, Hash, Loader2, Lock, Settings2, User, Users } from "@/components/icons";
+import type { ChannelDetail, ChannelMessageDto, MessagesPage } from "@/lib/channels/types";
+import { api, type TeamUser } from "./api";
+import { Composer } from "./composer";
+import { MessageItem } from "./message-item";
+
+const POLL_MS = 5000;
+const GROUP_MS = 5 * 60 * 1000;
+
+const dayLabel = (iso: string) =>
+  new Date(iso).toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" });
+
+/** Junta mensajes por id (lo nuevo pisa a lo viejo) y los ordena por fecha. */
+function merge(prev: ChannelMessageDto[], incoming: ChannelMessageDto[]): ChannelMessageDto[] {
+  const byId = new Map(prev.map((m) => [m.id, m]));
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * Una conversación: encabezado, mensajes y caja de texto.
+ *
+ * Al abrir trae los últimos 50; después pregunta cada 5 s (con la pestaña a la
+ * vista) qué cambió desde la última respuesta: mensajes nuevos, editados o
+ * borrados. Si llega algo y se está mirando el final, lo da por leído.
+ */
+export function Conversation({
+  channelId,
+  meId,
+  team,
+  onBack,
+  onChanged,
+  onOpenSettings,
+}: {
+  channelId: string;
+  meId: string;
+  team: TeamUser[];
+  onBack: () => void;
+  /** Algo cambió que la lista tiene que reflejar (leído, mensaje propio, unirse). */
+  onChanged: () => void;
+  onOpenSettings: (detail: ChannelDetail) => void;
+}) {
+  const [detail, setDetail] = useState<ChannelDetail | null>(null);
+  const [messages, setMessages] = useState<ChannelMessageDto[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
+  const [toDelete, setToDelete] = useState<string | null>(null);
+  const since = useRef<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const lastSeenId = useRef<string | null>(null);
+  const isMember = useRef(false);
+
+  const loadDetail = useCallback(async () => {
+    const d = await api<ChannelDetail>(`/api/channels/${channelId}`);
+    isMember.current = d.isMember;
+    setDetail(d);
+    return d;
+  }, [channelId]);
+
+  const markRead = useCallback(async () => {
+    await api(`/api/channels/${channelId}/read`, { method: "POST" }).catch(() => {});
+    onChanged();
+  }, [channelId, onChanged]);
+
+  // Primera carga: canal y últimos mensajes.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [d, page] = await Promise.all([
+          loadDetail(),
+          api<MessagesPage>(`/api/channels/${channelId}/messages`),
+        ]);
+        if (!alive) return;
+        setMessages(page.messages);
+        setNames(page.names);
+        setHasMore(page.hasMore);
+        since.current = page.serverTime;
+        lastSeenId.current = page.messages.at(-1)?.id ?? null;
+        if (d.isMember) void markRead();
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : "No se pudo abrir la conversación");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // markRead cambia con onChanged; solo interesa al abrir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelId, loadDetail]);
+
+  const poll = useCallback(async () => {
+    if (!since.current) return;
+    try {
+      const page = await api<MessagesPage>(
+        `/api/channels/${channelId}/messages?since=${encodeURIComponent(since.current)}`
+      );
+      since.current = page.serverTime;
+      if (page.messages.length) {
+        setMessages((prev) => merge(prev, page.messages));
+        setNames((prev) => ({ ...prev, ...page.names }));
+        const fromOthers = page.messages.some((m) => m.authorUserId !== meId && m.id !== lastSeenId.current);
+        lastSeenId.current = page.messages.at(-1)?.id ?? lastSeenId.current;
+        if (fromOthers && isMember.current && stickToBottom.current) void markRead();
+      }
+    } catch {
+      // Un corte de red no rompe la pantalla: la próxima vuelta lo vuelve a intentar.
+    }
+  }, [channelId, meId, markRead]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void poll();
+    }, POLL_MS);
+    return () => clearInterval(id);
+  }, [poll]);
+
+  // Al final al abrir y cuando llega algo, salvo que se esté leyendo más arriba.
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [messages.length]);
+
+  const loadOlder = async () => {
+    const first = messages[0];
+    if (!first || loadingOlder) return;
+    setLoadingOlder(true);
+    const el = scroller.current;
+    const fromBottom = el ? el.scrollHeight - el.scrollTop : 0;
+    try {
+      const page = await api<MessagesPage>(
+        `/api/channels/${channelId}/messages?before=${encodeURIComponent(first.createdAt)}`
+      );
+      stickToBottom.current = false;
+      setMessages((prev) => merge(prev, page.messages));
+      setNames((prev) => ({ ...prev, ...page.names }));
+      setHasMore(page.hasMore);
+      // Que lo que se estaba leyendo no salte.
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop = el.scrollHeight - fromBottom;
+      });
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "No se pudieron traer los mensajes anteriores");
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const send = async (content: string): Promise<boolean> => {
+    setActionError(null);
+    try {
+      const m = await api<ChannelMessageDto>(`/api/channels/${channelId}/messages`, { method: "POST", json: { content } });
+      stickToBottom.current = true;
+      setMessages((prev) => merge(prev, [m]));
+      // Los nombres de las menciones nuevas vienen en la próxima consulta; mientras, del equipo.
+      setNames((prev) => ({ ...Object.fromEntries(team.map((u) => [u.id, u.name])), ...prev }));
+      lastSeenId.current = m.id;
+      onChanged();
+      return true;
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "No se pudo enviar");
+      return false;
+    }
+  };
+
+  const edit = async (id: string, content: string): Promise<boolean> => {
+    setActionError(null);
+    try {
+      const m = await api<ChannelMessageDto>(`/api/channels/${channelId}/messages/${id}`, {
+        method: "PATCH",
+        json: { content },
+      });
+      setMessages((prev) => merge(prev, [m]));
+      setNames((prev) => ({ ...Object.fromEntries(team.map((u) => [u.id, u.name])), ...prev }));
+      return true;
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "No se pudo editar");
+      return false;
+    }
+  };
+
+  const remove = async (id: string) => {
+    setToDelete(null);
+    setActionError(null);
+    try {
+      await api(`/api/channels/${channelId}/messages/${id}`, { method: "DELETE" });
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, deleted: true, content: "", canEdit: false, canDelete: false } : m)));
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "No se pudo borrar");
+    }
+  };
+
+  const join = async () => {
+    setJoining(true);
+    setActionError(null);
+    try {
+      await api(`/api/channels/${channelId}/membership`, { method: "POST" });
+      await loadDetail();
+      onChanged();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "No te pudiste unir");
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  // A quién se puede mencionar: en un canal público, a cualquiera; si no, a los miembros. Nunca a uno mismo.
+  const candidates = useMemo(() => {
+    if (!detail) return [];
+    const pool = detail.kind === "CHANNEL" && !detail.isPrivate ? team : detail.members;
+    return pool.filter((u) => u.id !== meId);
+  }, [detail, team, meId]);
+
+  const Icon = detail?.kind === "DIRECT" ? User : detail?.isPrivate ? Lock : Hash;
+  const archived = detail?.archived ?? false;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="flex items-center gap-2 border-b px-3 py-2">
+        <Button variant="ghost" size="icon" className="md:hidden" onClick={onBack} aria-label="Volver a la lista">
+          <ArrowLeft />
+        </Button>
+        <Icon className="size-5 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 truncate font-medium">
+            {detail?.title ?? "Cargando…"}
+            {detail?.muted && <BellOff className="size-3.5 text-muted-foreground" aria-label="Silenciado" />}
+          </p>
+          {detail && (
+            <p className="truncate text-xs text-muted-foreground">
+              {detail.description ||
+                (detail.kind === "DIRECT"
+                  ? "Mensaje directo"
+                  : `${detail.memberCount} ${detail.memberCount === 1 ? "miembro" : "miembros"}`)}
+            </p>
+          )}
+        </div>
+        {detail && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenSettings(detail)}
+            aria-label={detail.kind === "DIRECT" ? "Miembros y opciones" : "Miembros y opciones del canal"}
+          >
+            {detail.kind === "DIRECT" ? <Users /> : <Settings2 />}
+            <span className="hidden sm:inline">{detail.kind === "DIRECT" ? "Opciones" : "Canal"}</span>
+          </Button>
+        )}
+      </header>
+
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-y-auto px-1 py-3 sm:px-2"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        {error && <p className="py-10 text-center text-sm text-destructive">{error}</p>}
+        {!error && !detail && (
+          <p className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+            <Loader2 className="animate-spin" /> Cargando…
+          </p>
+        )}
+        {hasMore && (
+          <div className="flex justify-center pb-2">
+            <Button variant="ghost" size="sm" onClick={() => void loadOlder()} disabled={loadingOlder}>
+              {loadingOlder && <Loader2 className="animate-spin" />}
+              Ver mensajes anteriores
+            </Button>
+          </div>
+        )}
+        {detail && messages.length === 0 && (
+          <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+            {detail.kind === "DIRECT" ? (
+              <p>Empezá la conversación con {detail.title}.</p>
+            ) : (
+              <p>
+                Este es el comienzo de <span className="font-medium text-foreground">#{detail.title}</span>.
+                {detail.description && <> {detail.description}</>}
+              </p>
+            )}
+          </div>
+        )}
+        {messages.map((m, i) => {
+          const prev = messages[i - 1];
+          const newDay = !prev || dayLabel(prev.createdAt) !== dayLabel(m.createdAt);
+          const grouped =
+            !newDay &&
+            !!prev &&
+            !prev.deleted &&
+            prev.authorUserId === m.authorUserId &&
+            new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_MS;
+          return (
+            <div key={m.id}>
+              {newDay && (
+                <p className="my-3 flex items-center gap-3 text-xs capitalize text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                  {dayLabel(m.createdAt)}
+                </p>
+              )}
+              <MessageItem
+                message={m}
+                grouped={grouped}
+                names={names}
+                meId={meId}
+                candidates={candidates}
+                onEdit={edit}
+                onDelete={setToDelete}
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      <footer className="space-y-2 border-t p-3">
+        {actionError && <p className="text-sm text-destructive">{actionError}</p>}
+        {archived ? (
+          <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+            Este canal está archivado: se puede leer, pero no escribir.
+          </p>
+        ) : detail && !detail.isMember ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted px-3 py-2">
+            <p className="text-sm text-muted-foreground">Estás viendo #{detail.title}. Uníte para escribir.</p>
+            <Button size="sm" onClick={() => void join()} disabled={joining}>
+              {joining && <Loader2 className="animate-spin" />}
+              Unirme
+            </Button>
+          </div>
+        ) : (
+          <Composer
+            key={channelId}
+            candidates={candidates}
+            disabled={!detail || archived}
+            placeholder={
+              detail
+                ? detail.kind === "DIRECT"
+                  ? `Escribile a ${detail.title}`
+                  : `Escribí en #${detail.title} · @ para mencionar`
+                : "Cargando…"
+            }
+            onSubmit={send}
+          />
+        )}
+      </footer>
+
+      <Dialog open={toDelete !== null} onOpenChange={(o) => !o && setToDelete(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>¿Borrar el mensaje?</DialogTitle>
+            <DialogDescription>En la conversación va a quedar «Mensaje eliminado».</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setToDelete(null)}>
+              Cancelar
+            </Button>
+            <Button variant="destructive" onClick={() => toDelete && void remove(toDelete)}>
+              Borrar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

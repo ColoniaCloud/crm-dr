@@ -6,6 +6,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { canSeeTenders } from "@/lib/tenders/access";
+import { useChannelUnread } from "@/components/channels/use-channel-unread";
 import {
   LayoutDashboard,
   UserPlus,
@@ -45,6 +46,7 @@ import {
   SidebarHeader,
   SidebarMenu,
   SidebarMenuAction,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -201,6 +203,7 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu>
               <NavLink item={{ label: "Panel de control", href: "/", icon: LayoutDashboard }} />
+              <ChannelsLink />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -384,5 +387,30 @@ function NavCollapsible({
         </CollapsibleContent>
       </SidebarMenuItem>
     </Collapsible>
+  );
+}
+
+/** Canales, con el contador de no leídos (o de menciones, que pesan más). */
+function ChannelsLink() {
+  const { isActive, onNavigate } = useNav();
+  const { unread, mentions } = useChannelUnread();
+  const label = mentions > 0 ? `@${mentions > 9 ? "9+" : mentions}` : unread > 0 ? (unread > 99 ? "99+" : String(unread)) : null;
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton asChild isActive={isActive("/canales")} tooltip="Canales">
+        <Link href="/canales" onClick={onNavigate}>
+          <MessageSquare className="sidebar-icon" />
+          <span>Canales</span>
+        </Link>
+      </SidebarMenuButton>
+      {label && (
+        <SidebarMenuBadge
+          className={mentions > 0 ? "bg-primary text-primary-foreground" : "bg-muted-foreground/15"}
+          aria-label={mentions > 0 ? `${mentions} menciones sin leer` : `${unread} mensajes sin leer`}
+        >
+          {label}
+        </SidebarMenuBadge>
+      )}
+    </SidebarMenuItem>
   );
 }
