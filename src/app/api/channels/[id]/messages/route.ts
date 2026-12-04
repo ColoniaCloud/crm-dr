@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { dateParam, readJson, withViewer } from "@/lib/channels/route";
+import { runAgentReply } from "@/lib/channels/agents";
 import { listMessages, postMessage } from "@/lib/channels/service";
 
 type Params = { params: Promise<{ id: string }> };
@@ -20,11 +22,23 @@ export async function GET(req: Request, { params }: Params) {
   });
 }
 
-/** POST /api/channels/:id/messages — { content } con las menciones como <@id>. */
+/**
+ * POST /api/channels/:id/messages — { content } con las menciones como <@id>.
+ * Devuelve { message, replies }: `replies` son las respuestas de los agentes
+ * mencionados, todavía PENDING; se completan después de contestar (`after`) y la
+ * pantalla las ve cambiar en la consulta periódica.
+ */
 export async function POST(req: Request, { params }: Params) {
   const { id } = await params;
   return withViewer("post", async (viewer) => {
     const body = await readJson(req);
-    return postMessage(id, body.content, viewer);
+    const { message, replies, replyIds } = await postMessage(id, body.content, viewer);
+    if (replyIds.length) {
+      after(async () => {
+        // De a uno: dos agentes en el mismo mensaje no se pisan el gasto ni el orden.
+        for (const replyId of replyIds) await runAgentReply(replyId);
+      });
+    }
+    return { message, replies };
   });
 }

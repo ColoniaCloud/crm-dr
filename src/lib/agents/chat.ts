@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { Prisma, type AgentKind } from "@prisma/client";
+import { Prisma, type Agent, type AgentKind } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { anthropic, aiAvailable, modelFor } from "@/lib/agents/llm";
@@ -47,9 +47,20 @@ const COMMON_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/**
+ * Dónde está hablando el agente. En `/agents` es su chat propio; en un canal le
+ * leen varias personas y responde con el permiso de la que menos ve
+ * (decisión 6 de CANALES.md).
+ */
+export interface ChatSetting {
+  /** Reglas que reemplazan a la primera ("el chat es compartido…"). */
+  intro: string[];
+}
+
 function systemPrompt(
   agent: { name: string; instructions: string; kind: AgentKind },
-  actor: Actor
+  actor: Actor,
+  setting?: ChatSetting
 ): string {
   const hoy = new Date().toLocaleDateString("es-AR", {
     timeZone: "America/Argentina/Buenos_Aires",
@@ -57,7 +68,9 @@ function systemPrompt(
   });
   const tipo = kindImpl(agent.kind);
   const reglas = [
-    `El chat es compartido por el equipo. Cada mensaje de usuario empieza con [nombre]. Hoy es ${hoy}. Te escribe ${actor.name} (${actor.role}).`,
+    ...(setting?.intro ?? [
+      `El chat es compartido por el equipo. Cada mensaje de usuario empieza con [nombre]. Hoy es ${hoy}. Te escribe ${actor.name} (${actor.role}).`,
+    ]),
     "Para responder sobre lo que hiciste, usá las herramientas: no inventes números, nombres ni fechas.",
     "Nunca mandás, aprobás, descartás ni cambiás nada directamente. Las herramientas preparar_* y proponer_* muestran una tarjeta con un botón y una persona decide. Decí claramente que hace falta ese clic. Aprobar envíos y aplicar cambios solo lo puede hacer un SUPERADMIN.",
     ...tipo.rules,
@@ -78,6 +91,8 @@ async function runTool(
   input: Record<string, unknown>,
   ctx: ToolContext
 ): Promise<unknown> {
+  const veto = ctx.audienceRole ? kindImpl(kind).audienceVeto?.(name, ctx.audienceRole) : null;
+  if (veto) return { error: veto };
   switch (name) {
     case "ver_ejecuciones": {
       const n = Math.min(20, Math.max(1, Number(input.cantidad) || 5));
@@ -132,72 +147,69 @@ async function historyFor(agentId: string): Promise<Anthropic.MessageParam[]> {
   return mensajes;
 }
 
-export async function chatWithAgent(params: {
-  agentId: string;
+/** Lo que devuelve el motor. `failed` es un error que no llegó a ser respuesta. */
+export interface AgentChatResult {
+  content: string;
+  /** Tarjetas, con el rastro de consultas ("trace") al final si hubo. */
+  cards: ChatCard[];
+  spend: Spend;
+  failed?: string;
+}
+
+/**
+ * El motor del chat: recibe el historial ya armado y devuelve la respuesta, sin
+ * guardar nada. Lo usan el chat propio de `/agents` y los canales.
+ *
+ * - `audienceRole`: con quién se comparte la respuesta. Si viene, las
+ *   herramientas que el tipo no deja usar con ese rol (`audienceVeto`) no se le
+ *   ofrecen al modelo y, si las pide igual, responden con un error. En `/agents`
+ *   no viene y todo queda como antes.
+ */
+export async function runAgentChat(params: {
+  agent: Agent;
   actor: Actor;
-  message: string;
-  /** Modelo elegido en el selector del chat; si no viene, el configurado en el agente. */
-  model?: ChatModelId;
-}): Promise<{ id: string; content: string; attachments: ChatCard[] }> {
-  const agent = await prisma.agent.findUniqueOrThrow({ where: { id: params.agentId } });
-
-  await prisma.agentMessage.create({
-    data: {
-      agentId: agent.id,
-      role: "USER",
-      userId: params.actor.userId,
-      userName: params.actor.name,
-      content: params.message,
-    },
-  });
-
-  const guardar = async (content: string, attachments: ChatCard[], spend: Spend) => {
-    const m = await prisma.agentMessage.create({
-      data: {
-        agentId: agent.id,
-        role: "ASSISTANT",
-        content,
-        attachments: attachments.length ? (attachments as unknown as Prisma.InputJsonValue) : undefined,
-        inputTokens: spend.inputTokens,
-        outputTokens: spend.outputTokens,
-        costUsd: new Prisma.Decimal(spend.costUsd.toFixed(6)),
-      },
-      select: { id: true },
-    });
-    if (spend.costUsd > 0) await checkBudgetAfterSpend(agent.id);
-    return { id: m.id, content, attachments };
-  };
-
-  if (!aiAvailable()) return guardar("No puedo responder: falta configurar ANTHROPIC_API_KEY en el servidor.", [], NO_SPEND);
+  history: Anthropic.MessageParam[];
+  model?: string;
+  audienceRole?: string;
+  setting?: ChatSetting;
+}): Promise<AgentChatResult> {
+  const { agent } = params;
+  if (!aiAvailable()) {
+    return { content: "No puedo responder: falta configurar ANTHROPIC_API_KEY en el servidor.", cards: [], spend: NO_SPEND };
+  }
   if (!(await hasBudget(agent.id))) {
-    return guardar(
-      "Estoy pausado porque llegué al tope de gasto del mes. Un SUPERADMIN puede subirlo desde la configuración; si no, vuelvo el mes que viene.",
-      [],
-      NO_SPEND
-    );
+    return {
+      content:
+        "Estoy pausado porque llegué al tope de gasto del mes. Un SUPERADMIN puede subirlo desde la configuración; si no, vuelvo el mes que viene.",
+      cards: [],
+      spend: NO_SPEND,
+    };
   }
 
   const model = params.model ?? modelFor(agent);
-  const ctx: ToolContext = { agentId: agent.id, actor: params.actor, cards: [] };
+  const tipo = kindImpl(agent.kind);
+  const ctx: ToolContext = { agentId: agent.id, actor: params.actor, audienceRole: params.audienceRole, cards: [] };
   const calls: string[] = [];
   const conTraza = () => (calls.length ? [...ctx.cards, { type: "trace" as const, calls }] : ctx.cards);
-  const messages = await historyFor(agent.id);
+  const tools = [...COMMON_TOOLS, ...tipo.tools].filter(
+    (t) => !params.audienceRole || !tipo.audienceVeto?.(t.name, params.audienceRole)
+  );
+  const messages = [...params.history];
   let spend = NO_SPEND;
+  const listo = (content: string): AgentChatResult => ({ content, cards: conTraza(), spend });
 
   try {
     for (let turno = 0; turno < MAX_TURNS; turno++) {
       const res = await anthropic().messages.create({
         model,
         max_tokens: 4096,
-        system: systemPrompt(agent, params.actor),
-        tools: [...COMMON_TOOLS, ...kindImpl(agent.kind).tools],
+        system: systemPrompt(agent, params.actor, params.setting),
+        tools,
         messages,
       });
       spend = addSpend(spend, spendOf(model, res.usage));
 
-      if (res.stop_reason === "refusal") {
-        return guardar("No puedo ayudar con ese pedido.", conTraza(), spend);
-      }
+      if (res.stop_reason === "refusal") return listo("No puedo ayudar con ese pedido.");
 
       const usos = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
       const texto = res.content
@@ -206,9 +218,7 @@ export async function chatWithAgent(params: {
         .join("\n")
         .trim();
 
-      if (res.stop_reason !== "tool_use" || usos.length === 0) {
-        return guardar(texto || "Listo.", conTraza(), spend);
-      }
+      if (res.stop_reason !== "tool_use" || usos.length === 0) return listo(texto || "Listo.");
 
       messages.push({ role: "assistant", content: res.content });
       const resultados: Anthropic.ToolResultBlockParam[] = [];
@@ -230,13 +240,54 @@ export async function chatWithAgent(params: {
       }
       messages.push({ role: "user", content: resultados });
     }
-    return guardar("Me quedé sin pasos para terminar de responder. ¿Podés acotar la pregunta?", conTraza(), spend);
+    return listo("Me quedé sin pasos para terminar de responder. ¿Podés acotar la pregunta?");
   } catch (err) {
     log.error({ err, agentId: agent.id }, "Falló el chat del agente");
-    return guardar(
-      `Tuve un problema para responder (${err instanceof Error ? err.message : "error desconocido"}). Probá de nuevo en un rato.`,
-      conTraza(),
-      spend
-    );
+    const motivo = err instanceof Error ? err.message : "error desconocido";
+    return {
+      content: `Tuve un problema para responder (${motivo}). Probá de nuevo en un rato.`,
+      cards: conTraza(),
+      spend,
+      failed: motivo,
+    };
   }
+}
+
+/** El chat propio del agente en `/agents`: guarda la pregunta, corre el motor y guarda la respuesta. */
+export async function chatWithAgent(params: {
+  agentId: string;
+  actor: Actor;
+  message: string;
+  /** Modelo elegido en el selector del chat; si no viene, el configurado en el agente. */
+  model?: ChatModelId;
+}): Promise<{ id: string; content: string; attachments: ChatCard[] }> {
+  const agent = await prisma.agent.findUniqueOrThrow({ where: { id: params.agentId } });
+
+  await prisma.agentMessage.create({
+    data: {
+      agentId: agent.id,
+      role: "USER",
+      userId: params.actor.userId,
+      userName: params.actor.name,
+      content: params.message,
+    },
+  });
+
+  const history = await historyFor(agent.id);
+  const r = await runAgentChat({ agent, actor: params.actor, history, model: params.model });
+
+  const m = await prisma.agentMessage.create({
+    data: {
+      agentId: agent.id,
+      role: "ASSISTANT",
+      content: r.content,
+      attachments: r.cards.length ? (r.cards as unknown as Prisma.InputJsonValue) : undefined,
+      inputTokens: r.spend.inputTokens,
+      outputTokens: r.spend.outputTokens,
+      costUsd: new Prisma.Decimal(r.spend.costUsd.toFixed(6)),
+    },
+    select: { id: true },
+  });
+  if (r.spend.costUsd > 0) await checkBudgetAfterSpend(agent.id);
+  return { id: m.id, content: r.content, attachments: r.cards };
 }

@@ -22,6 +22,9 @@ const GROUP_MS = 5 * 60 * 1000;
 const dayLabel = (iso: string) =>
   new Date(iso).toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" });
 
+/** Quién escribió, para agrupar: una persona o un agente. */
+const authorKey = (m: ChannelMessageDto) => m.authorUserId ?? `agent:${m.authorAgentId}`;
+
 /** Junta mensajes por id (lo nuevo pisa a lo viejo) y los ordena por fecha. */
 function merge(prev: ChannelMessageDto[], incoming: ChannelMessageDto[]): ChannelMessageDto[] {
   const byId = new Map(prev.map((m) => [m.id, m]));
@@ -64,7 +67,6 @@ export function Conversation({
   const since = useRef<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
-  const lastSeenId = useRef<string | null>(null);
   const isMember = useRef(false);
 
   const loadDetail = useCallback(async () => {
@@ -93,7 +95,6 @@ export function Conversation({
         setNames(page.names);
         setHasMore(page.hasMore);
         since.current = page.serverTime;
-        lastSeenId.current = page.messages.at(-1)?.id ?? null;
         if (d.isMember) void markRead();
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : "No se pudo abrir la conversación");
@@ -116,8 +117,8 @@ export function Conversation({
       if (page.messages.length) {
         setMessages((prev) => merge(prev, page.messages));
         setNames((prev) => ({ ...prev, ...page.names }));
-        const fromOthers = page.messages.some((m) => m.authorUserId !== meId && m.id !== lastSeenId.current);
-        lastSeenId.current = page.messages.at(-1)?.id ?? lastSeenId.current;
+        // Lo de otros que llegó o cambió (también la respuesta de un agente que estaba "escribiendo…").
+        const fromOthers = page.messages.some((m) => m.authorUserId !== meId);
         if (fromOthers && isMember.current && stickToBottom.current) void markRead();
       }
     } catch {
@@ -163,15 +164,21 @@ export function Conversation({
     }
   };
 
+  // Nombres para dibujar menciones recién escritas, hasta que la consulta traiga los del servidor.
+  const mentionableNames = Object.fromEntries([...team, ...(detail?.agents ?? [])].map((u) => [u.id, u.name]));
+
   const send = async (content: string): Promise<boolean> => {
     setActionError(null);
     try {
-      const m = await api<ChannelMessageDto>(`/api/channels/${channelId}/messages`, { method: "POST", json: { content } });
+      const { message: m, replies } = await api<{ message: ChannelMessageDto; replies: ChannelMessageDto[] }>(
+        `/api/channels/${channelId}/messages`,
+        { method: "POST", json: { content } }
+      );
       stickToBottom.current = true;
-      setMessages((prev) => merge(prev, [m]));
-      // Los nombres de las menciones nuevas vienen en la próxima consulta; mientras, del equipo.
-      setNames((prev) => ({ ...Object.fromEntries(team.map((u) => [u.id, u.name])), ...prev }));
-      lastSeenId.current = m.id;
+      // Las respuestas de los agentes llegan en "escribiendo…" y se completan en la consulta periódica.
+      setMessages((prev) => merge(prev, [m, ...replies]));
+      // Los nombres de las menciones nuevas vienen en la próxima consulta; mientras, del equipo y los agentes.
+      setNames((prev) => ({ ...mentionableNames, ...prev }));
       onChanged();
       return true;
     } catch (e) {
@@ -188,7 +195,7 @@ export function Conversation({
         json: { content },
       });
       setMessages((prev) => merge(prev, [m]));
-      setNames((prev) => ({ ...Object.fromEntries(team.map((u) => [u.id, u.name])), ...prev }));
+      setNames((prev) => ({ ...mentionableNames, ...prev }));
       return true;
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "No se pudo editar");
@@ -207,6 +214,16 @@ export function Conversation({
     }
   };
 
+  const retry = async (id: string) => {
+    setActionError(null);
+    try {
+      const m = await api<ChannelMessageDto>(`/api/channels/${channelId}/messages/${id}/retry`, { method: "POST" });
+      setMessages((prev) => merge(prev, [m]));
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "No se pudo reintentar");
+    }
+  };
+
   const join = async () => {
     setJoining(true);
     setActionError(null);
@@ -222,10 +239,12 @@ export function Conversation({
   };
 
   // A quién se puede mencionar: en un canal público, a cualquiera; si no, a los miembros. Nunca a uno mismo.
+  // Y a los agentes sumados con los que quien escribe puede chatear (decisión 7), primero.
   const candidates = useMemo(() => {
     if (!detail) return [];
     const pool = detail.kind === "CHANNEL" && !detail.isPrivate ? team : detail.members;
-    return pool.filter((u) => u.id !== meId);
+    const agents: TeamUser[] = detail.agents.filter((a) => a.canMention).map((a) => ({ id: a.id, name: a.name, role: "AGENT" }));
+    return [...agents, ...pool.filter((u) => u.id !== meId)];
   }, [detail, team, meId]);
 
   const Icon = detail?.kind === "DIRECT" ? User : detail?.isPrivate ? Lock : Hash;
@@ -306,7 +325,7 @@ export function Conversation({
             !newDay &&
             !!prev &&
             !prev.deleted &&
-            prev.authorUserId === m.authorUserId &&
+            authorKey(prev) === authorKey(m) &&
             new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_MS;
           return (
             <div key={m.id}>
@@ -323,6 +342,8 @@ export function Conversation({
                 candidates={candidates}
                 onEdit={edit}
                 onDelete={setToDelete}
+                onRetry={retry}
+                onCardChanged={() => void poll()}
               />
             </div>
           );
@@ -352,7 +373,7 @@ export function Conversation({
               detail
                 ? detail.kind === "DIRECT"
                   ? `Escribile a ${detail.title}`
-                  : `Escribí en #${detail.title} · @ para mencionar`
+                  : `Escribí en #${detail.title} · @ para mencionar${detail.agents.some((a) => a.canMention) ? " a alguien o a un agente" : ""}`
                 : "Cargando…"
             }
             onSubmit={send}

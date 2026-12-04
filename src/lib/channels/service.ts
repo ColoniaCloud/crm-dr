@@ -1,4 +1,4 @@
-import { Prisma, type Channel } from "@prisma/client";
+import { Prisma, type Agent, type Channel, type ChannelMessage } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { escapeHtml } from "@/lib/notifications";
 import {
@@ -11,8 +11,12 @@ import {
   normalizeChannelName,
 } from "@/lib/channels/access";
 import { MAX_MESSAGE_LENGTH } from "@/lib/channels/limits";
+import { ChannelError } from "@/lib/channels/errors";
+import { canApproveAgentActions, canChatWithAgent, canConfigureAgents } from "@/lib/agents/access";
+import { STALE_PENDING_MS, agentsForViewer, linkedAgentIds, queueAgentReplies } from "@/lib/channels/agents";
 import { mentionedIds, plainText } from "@/lib/channels/mentions";
 import type {
+  AgentCardDto,
   ChannelDetail,
   ChannelMessageDto,
   ChannelSummary,
@@ -21,8 +25,8 @@ import type {
 } from "@/lib/channels/types";
 
 /**
- * Canales: el chat del equipo dentro del CRM (Fase 1 de CANALES.md, solo
- * personas). Las rutas de `/api/channels` son finas: validan la sesión y llaman
+ * Canales: el chat del equipo dentro del CRM (CANALES.md). Fase 1: personas;
+ * Fase 2: agentes que contestan cuando se los menciona (ver `agents.ts`). Las rutas de `/api/channels` son finas: validan la sesión y llaman
  * acá. Todo lo que decide permisos pasa por `access.ts`.
  */
 
@@ -34,12 +38,7 @@ export interface Viewer {
   role: string;
 }
 
-/** Error con el código HTTP que la ruta tiene que devolver. */
-export class ChannelError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
+export { ChannelError };
 
 const channelLink = (channelId: string) => `/canales?c=${channelId}`;
 
@@ -140,13 +139,14 @@ async function loadVisible(channelId: string, viewer: Viewer): Promise<ChannelWi
 
 export async function getChannel(channelId: string, viewer: Viewer): Promise<ChannelDetail> {
   const c = await loadVisible(channelId, viewer);
-  const [counts, users] = await Promise.all([
+  const [counts, users, agents] = await Promise.all([
     unreadByChannel(viewer.userId),
     prisma.user.findMany({
       where: { id: { in: c.members.map((m) => m.userId) } },
       select: { id: true, name: true, role: true },
       orderBy: { name: "asc" },
     }),
+    agentsForViewer(c, viewer),
   ]);
   return {
     ...summarize(c, viewer, counts),
@@ -154,17 +154,20 @@ export async function getChannel(channelId: string, viewer: Viewer): Promise<Cha
     canManage: canManageChannel(c, viewer.userId, viewer.role),
     createdById: c.createdById,
     archived: Boolean(c.archivedAt),
+    ...agents,
   };
 }
 
-function toDto(
-  m: { id: string; authorUserId: string | null; authorName: string; content: string; deletedAt: Date | null; editedAt: Date | null; createdAt: Date },
-  viewer: Viewer,
-  now: Date
-): ChannelMessageDto {
+function toDto(m: ChannelMessage, viewer: Viewer, now: Date, agents: Map<string, Agent>): ChannelMessageDto {
+  const agent = m.authorAgentId ? agents.get(m.authorAgentId) : undefined;
+  const configure = agent ? canConfigureAgents(viewer.role, agent, viewer.userId) : false;
+  const stale = m.status === "PENDING" && now.getTime() - m.updatedAt.getTime() > STALE_PENDING_MS;
+  // El rastro de consultas no se dibuja: vuelve en el historial del agente.
+  const cards = (Array.isArray(m.attachments) ? (m.attachments as AgentCardDto[]) : []).filter((c) => c?.type !== "trace");
   return {
     id: m.id,
     authorUserId: m.authorUserId,
+    authorAgentId: m.authorAgentId,
     authorName: m.authorName,
     content: m.deletedAt ? "" : m.content,
     deleted: Boolean(m.deletedAt),
@@ -172,15 +175,39 @@ function toDto(
     canEdit: canEditMessage(m, viewer.userId, now),
     canDelete: canDeleteMessage(m, viewer.userId, viewer.role),
     createdAt: m.createdAt.toISOString(),
+    status: stale ? "FAILED" : m.status,
+    error: stale ? "La respuesta quedó colgada." : m.error,
+    cards: m.deletedAt ? [] : cards,
+    agentPermissions: agent
+      ? {
+          approve: canApproveAgentActions(viewer.role, agent, viewer.userId),
+          configure,
+          chat: canChatWithAgent(viewer.role, agent, viewer.userId),
+        }
+      : null,
+    costUsd: configure && m.status === "DONE" ? Number(m.costUsd) : null,
+    canRetry: Boolean(agent) && (m.status === "FAILED" || stale) && canChatWithAgent(viewer.role, agent!, viewer.userId),
   };
 }
 
-/** Nombres de las personas mencionadas en los mensajes. */
+/** Los mensajes listos para la pantalla, con los agentes que los escribieron. */
+async function toDtos(rows: ChannelMessage[], viewer: Viewer): Promise<ChannelMessageDto[]> {
+  const ids = [...new Set(rows.map((r) => r.authorAgentId).filter((x): x is string => Boolean(x)))];
+  const agents = ids.length ? await prisma.agent.findMany({ where: { id: { in: ids } } }) : [];
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const now = new Date();
+  return rows.map((m) => toDto(m, viewer, now, byId));
+}
+
+/** Nombres de las personas y agentes mencionados en los mensajes. */
 async function namesFor(contents: string[]): Promise<Record<string, string>> {
   const ids = [...new Set(contents.flatMap(mentionedIds))];
   if (!ids.length) return {};
-  const users = await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
-  return Object.fromEntries(users.map((u) => [u.id, u.name]));
+  const [users, agents] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+    prisma.agent.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+  ]);
+  return Object.fromEntries([...users, ...agents].map((u) => [u.id, u.name]));
 }
 
 /**
@@ -218,7 +245,7 @@ export async function listMessages(
   }
 
   return {
-    messages: rows.map((m) => toDto(m, viewer, now)),
+    messages: await toDtos(rows, viewer),
     names: await namesFor(rows.filter((m) => !m.deletedAt).map((m) => m.content)),
     hasMore,
     serverTime: now.toISOString(),
@@ -373,17 +400,28 @@ function cleanContent(raw: unknown): string {
   return content;
 }
 
+type Mentions = { userIds: string[]; agentIds: string[] };
+
 /**
- * De los mencionados, los que pueden leer el canal: en uno privado o un directo,
- * solo sus miembros; en uno público, cualquiera activo (lo puede abrir).
+ * De los mencionados: las personas que pueden leer el canal (en uno privado o un
+ * directo, solo sus miembros; en uno público, cualquiera activo) y los agentes
+ * sumados a la conversación.
  */
-async function validMentions(c: ChannelWithMembers, content: string): Promise<string[]> {
+async function validMentions(c: ChannelWithMembers, content: string): Promise<Mentions> {
   const ids = mentionedIds(content);
-  if (!ids.length) return [];
-  if (c.kind === "CHANNEL" && !c.isPrivate) return activeUserIds(ids);
+  if (!ids.length) return { userIds: [], agentIds: [] };
+  const linked = await linkedAgentIds(c.id);
+  const agentIds = ids.filter((id) => linked.has(id));
+  const people = ids.filter((id) => !linked.has(id));
+  if (c.kind === "CHANNEL" && !c.isPrivate) return { userIds: await activeUserIds(people), agentIds };
   const members = new Set(c.members.map((m) => m.userId));
-  return ids.filter((id) => members.has(id));
+  return { userIds: people.filter((id) => members.has(id)), agentIds };
 }
+
+const mentionsJson = (m: Mentions) =>
+  m.userIds.length || m.agentIds.length
+    ? { userIds: m.userIds, ...(m.agentIds.length ? { agentIds: m.agentIds } : {}) }
+    : undefined;
 
 /**
  * Avisos en la campana. Mencionar avisa siempre (salvo a uno mismo). Un directo
@@ -430,7 +468,16 @@ async function notify(
   if (rows.length) await prisma.notification.createMany({ data: rows });
 }
 
-export async function postMessage(channelId: string, rawContent: unknown, viewer: Viewer): Promise<ChannelMessageDto> {
+/**
+ * Guarda el mensaje y, si menciona agentes sumados, deja sus respuestas en
+ * PENDING. La ruta corre esas respuestas en segundo plano (`replyIds`) con
+ * `runAgentReply`, después de contestar.
+ */
+export async function postMessage(
+  channelId: string,
+  rawContent: unknown,
+  viewer: Viewer
+): Promise<{ message: ChannelMessageDto; replies: ChannelMessageDto[]; replyIds: string[] }> {
   const c = await loadVisible(channelId, viewer);
   if (c.archivedAt) throw new ChannelError(409, "El canal está archivado");
   if (!c.members.some((m) => m.userId === viewer.userId)) {
@@ -447,7 +494,7 @@ export async function postMessage(channelId: string, rawContent: unknown, viewer
         authorUserId: viewer.userId,
         authorName: viewer.name,
         content,
-        mentions: mentions.length ? { userIds: mentions } : undefined,
+        mentions: mentionsJson(mentions),
       },
     }),
     prisma.channel.update({ where: { id: channelId }, data: { lastMessageAt: now } }),
@@ -455,8 +502,13 @@ export async function postMessage(channelId: string, rawContent: unknown, viewer
     prisma.channelMember.updateMany({ where: { channelId, userId: viewer.userId }, data: { lastReadAt: now } }),
   ]);
 
-  await notify(c, viewer, content, mentions);
-  return toDto(message, viewer, new Date());
+  await notify(c, viewer, content, mentions.userIds);
+  const replyIds = await queueAgentReplies(c, message, mentions.agentIds, viewer);
+  const replies = replyIds.length
+    ? await prisma.channelMessage.findMany({ where: { id: { in: replyIds } }, orderBy: { createdAt: "asc" } })
+    : [];
+  const [dto, ...replyDtos] = await toDtos([message, ...replies], viewer);
+  return { message: dto, replies: replyDtos, replyIds };
 }
 
 async function loadMessage(channelId: string, messageId: string, viewer: Viewer) {
@@ -479,16 +531,18 @@ export async function editMessage(
   const content = cleanContent(rawContent);
   const mentions = await validMentions(c, content);
   const before = new Set<string>(((m.mentions as { userIds?: string[] } | null)?.userIds) ?? []);
+  // Editar no vuelve a llamar a un agente: para eso, un mensaje nuevo.
 
   const updated = await prisma.channelMessage.update({
     where: { id: m.id },
-    data: { content, editedAt: new Date(), mentions: mentions.length ? { userIds: mentions } : Prisma.DbNull },
+    data: { content, editedAt: new Date(), mentions: mentionsJson(mentions) ?? Prisma.DbNull },
   });
 
   // Solo se avisa a los que se sumaron en la edición.
-  const added = mentions.filter((id) => !before.has(id));
+  const added = mentions.userIds.filter((id) => !before.has(id));
   if (added.length) await notify(c, viewer, content, added, { directNotice: false });
-  return toDto(updated, viewer, new Date());
+  const [dto] = await toDtos([updated], viewer);
+  return dto;
 }
 
 export async function deleteMessage(channelId: string, messageId: string, viewer: Viewer): Promise<void> {
@@ -497,4 +551,24 @@ export async function deleteMessage(channelId: string, messageId: string, viewer
     throw new ChannelError(403, "Solo podés borrar tus mensajes");
   }
   await prisma.channelMessage.update({ where: { id: m.id }, data: { deletedAt: new Date() } });
+}
+
+/** Para las rutas de agentes en canales: el canal visible y si quien mira puede tocar sus agentes. */
+export async function channelForAgents(channelId: string, viewer: Viewer): Promise<ChannelWithMembers> {
+  const c = await loadVisible(channelId, viewer);
+  if (c.archivedAt) throw new ChannelError(409, "El canal está archivado");
+  const isMember = c.members.some((m) => m.userId === viewer.userId);
+  if (!isMember && !canManageChannel(c, viewer.userId, viewer.role)) {
+    throw new ChannelError(403, "Uníte a la conversación para sumar o quitar agentes");
+  }
+  return c;
+}
+
+/** Un mensaje, listo para la pantalla (después de reintentar una respuesta). */
+export async function messageDto(channelId: string, messageId: string, viewer: Viewer): Promise<ChannelMessageDto> {
+  await loadVisible(channelId, viewer);
+  const m = await prisma.channelMessage.findFirst({ where: { id: messageId, channelId } });
+  if (!m) throw new ChannelError(404, "No existe ese mensaje");
+  const [dto] = await toDtos([m], viewer);
+  return dto;
 }

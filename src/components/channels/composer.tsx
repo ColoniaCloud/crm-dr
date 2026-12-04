@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Send } from "@/components/icons";
+import { Bot, Loader2, Send } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { encodeMentions, type MentionPick } from "@/lib/channels/mentions";
 import { MAX_MESSAGE_LENGTH } from "@/lib/channels/limits";
@@ -19,7 +19,8 @@ function mentionQuery(text: string, caret: number): { start: number; query: stri
 
 /**
  * La caja de texto de una conversación. Enter manda y Shift+Enter baja de línea.
- * Al escribir @ aparece la lista de personas que pueden leer la conversación;
+ * Al escribir @ aparece la lista de personas que pueden leer la conversación
+ * (y los agentes sumados, con `role: "AGENT"`);
  * flechas y Enter (o Tab) eligen. Lo elegido se manda como <@id>.
  *
  * Se usa también para editar un mensaje: `initial` trae el texto y las personas
@@ -125,10 +126,17 @@ export function Composer({
                   i === current ? "bg-muted" : "hover:bg-muted/60"
                 )}
               >
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
-                  {initials(u.name)}
-                </span>
+                {u.role === "AGENT" ? (
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-icon-chip">
+                    <Bot className="size-3.5 text-primary" />
+                  </span>
+                ) : (
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
+                    {initials(u.name)}
+                  </span>
+                )}
                 <span className="truncate">{u.name}</span>
+                {u.role === "AGENT" && <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground">agente</span>}
               </button>
             </li>
           ))}

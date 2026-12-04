@@ -11,6 +11,8 @@
  *   SUPERADMIN.
  */
 
+import { agentOwners } from "@/lib/agents/access";
+
 export const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
 type ChannelLike = { kind: string; isPrivate: boolean; createdById: string; archivedAt?: Date | null };
@@ -62,4 +64,15 @@ export function normalizeChannelName(raw: string): string {
 /** La clave de un directo: los ids ordenados. El mismo grupo de personas, el mismo directo. */
 export function directKeyFor(userIds: string[]): string {
   return [...new Set(userIds)].sort().join(",");
+}
+
+/** Por qué un agente no puede estar en esta conversación, o null si puede. */
+export function agentBlockedIn(agent: { kind: string; visibleToUserIds?: unknown }, memberIds: string[], isPublic: boolean): string | null {
+  if (agent.kind === "TEAM_SUPERVISOR") return "El Supervisor del equipo no entra a canales: su chat es el de Agentes.";
+  const owners = agentOwners(agent);
+  if (!owners) return null;
+  if (isPublic || memberIds.some((id) => !owners.includes(id))) {
+    return "Es un agente privado: solo puede estar donde todos los miembros sean sus dueños.";
+  }
+  return null;
 }

@@ -180,20 +180,29 @@ function CardShell({ icon, title, children }: { icon: ReactNode; title: string; 
   );
 }
 
+/** Lo mínimo del agente que necesita una tarjeta: a qué endpoints pegarle y qué puede hacer quien mira. */
+export type CardAgent = {
+  id: string;
+  /** `chat`: en un canal puede leer alguien que no chatea con el agente; sus endpoints no le responden. */
+  permissions: { approve: boolean; configure: boolean; chat?: boolean };
+};
+
 /**
  * Las tarjetas son la única forma en que el chat produce efectos: cada botón le
- * pega a su propio endpoint, que vuelve a chequear el permiso.
+ * pega a su propio endpoint, que vuelve a chequear el permiso. Se usan en el chat
+ * propio del agente y en los canales.
  */
-function CardView({
+export function CardView({
   card,
   agent,
   onChanged,
   onOpenTab,
 }: {
   card: ChatCard;
-  agent: AgentDTO;
+  agent: CardAgent;
   onChanged: () => void;
-  onOpenTab: (tab: string) => void;
+  /** Sin esto (en un canal), "pendientes" lleva a la página del agente. */
+  onOpenTab?: (tab: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -324,30 +333,34 @@ function CardView({
     case "report":
       return (
         <CardShell icon={<FileDown className="h-3.5 w-3.5" />} title={`Reporte ${card.from} → ${card.to}`}>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" asChild>
-              <a href={`/api/agents/${agent.id}/report?from=${card.from}&to=${card.to}&format=pdf`}>PDF</a>
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <a href={`/api/agents/${agent.id}/report?from=${card.from}&to=${card.to}&format=csv`}>Excel (CSV)</a>
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || Boolean(done)}
-              onClick={() =>
-                act(async () => {
-                  const r = await apiJson<{ to: string }>(`/api/agents/${agent.id}/report`, {
-                    method: "POST",
-                    body: JSON.stringify({ from: card.from, to: card.to }),
-                  });
-                  return `Enviado a ${r.to}.`;
-                })
-              }
-            >
-              <Mail className="mr-1 h-3.5 w-3.5" /> Mandármelo por mail
-            </Button>
-          </div>
+          {agent.permissions.chat === false ? (
+            <p className="text-xs text-muted-foreground">Lo descarga quien puede chatear con este agente.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" asChild>
+                <a href={`/api/agents/${agent.id}/report?from=${card.from}&to=${card.to}&format=pdf`}>PDF</a>
+              </Button>
+              <Button size="sm" variant="outline" asChild>
+                <a href={`/api/agents/${agent.id}/report?from=${card.from}&to=${card.to}&format=csv`}>Excel (CSV)</a>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || Boolean(done)}
+                onClick={() =>
+                  act(async () => {
+                    const r = await apiJson<{ to: string }>(`/api/agents/${agent.id}/report`, {
+                      method: "POST",
+                      body: JSON.stringify({ from: card.from, to: card.to }),
+                    });
+                    return `Enviado a ${r.to}.`;
+                  })
+                }
+              >
+                <Mail className="mr-1 h-3.5 w-3.5" /> Mandármelo por mail
+              </Button>
+            </div>
+          )}
           {pie}
         </CardShell>
       );
@@ -409,7 +422,7 @@ function CardView({
       return (
         <button
           type="button"
-          onClick={() => onOpenTab("pending")}
+          onClick={() => (onOpenTab ? onOpenTab("pending") : window.location.assign(`/agents/${agent.id}`))}
           className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300"
         >
           <Inbox className="h-3.5 w-3.5" />

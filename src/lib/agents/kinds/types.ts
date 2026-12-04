@@ -34,6 +34,11 @@ export interface Actor {
 export interface ToolContext {
   agentId: string;
   actor: Actor;
+  /**
+   * Rol más bajo de quienes van a leer la respuesta (un canal: decisión 6 de
+   * CANALES.md). Sin valor en el chat propio de `/agents`, donde lee quien pregunta.
+   */
+  audienceRole?: string;
   cards: ChatCard[];
 }
 
@@ -71,6 +76,12 @@ export interface AgentKindImpl {
   rules: string[];
   tools: Anthropic.Tool[];
   runTool: (name: string, input: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
+  /**
+   * Herramientas (propias o comunes) que no se pueden usar cuando la respuesta la
+   * lee alguien con `audienceRole`. Devuelve el motivo, que el modelo recibe como
+   * error, o null si se puede.
+   */
+  audienceVeto?: (toolName: string, audienceRole: string) => string | null;
   run: (params: { agent: Agent; runId: string; now: Date }) => Promise<KindRunResult>;
   /**
    * Trabajo liviano que corre en cada llamada del cron (cada 15 min) mientras el

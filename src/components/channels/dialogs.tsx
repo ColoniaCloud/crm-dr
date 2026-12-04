@@ -14,7 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Search, X } from "@/components/icons";
+import { Bot, Loader2, Plus, Search, X } from "@/components/icons";
 import { normalizeChannelName } from "@/lib/channels/access";
 import type { ChannelDetail } from "@/lib/channels/types";
 import { api, fold, initials, type TeamUser } from "./api";
@@ -208,8 +208,8 @@ export function NewDirectDialog({
 }
 
 /**
- * Opciones de una conversación: silenciar, salir, y para quien la administra,
- * nombre, descripción, miembros y archivar.
+ * Opciones de una conversación: silenciar, salir, agentes sumados, y para quien
+ * la administra, nombre, descripción, miembros y archivar.
  */
 export function ChannelSettingsDialog({
   detail,
@@ -257,6 +257,12 @@ export function ChannelSettingsDialog({
     });
 
   const memberIds = new Set(current.members.map((m) => m.id));
+  const canTouchAgents = !current.archived && (current.isMember || current.canManage);
+
+  const agentsCall = (method: "POST" | "DELETE", agentId: string) =>
+    run(async () => {
+      setCurrent(await api<ChannelDetail>(`/api/channels/${current.id}/agents`, { method, json: { agentId } }));
+    });
   const dirty = isChannel && (normalizeChannelName(name) !== current.title || (description || null) !== (current.description || null));
 
   return (
@@ -348,6 +354,53 @@ export function ChannelSettingsDialog({
               ))}
             </ul>
           </div>
+
+          {(current.agents.length > 0 || (canTouchAgents && current.addableAgents.length > 0)) && (
+            <div className="space-y-2">
+              <Label>Agentes ({current.agents.length})</Label>
+              <p className="text-xs text-muted-foreground">
+                Contestan cuando los mencionás con @. Responden con lo que puede ver el rol más bajo de quienes leen esta
+                conversación{current.kind === "CHANNEL" && !current.isPrivate ? " (en un canal público, todo el equipo)" : ""}.
+              </p>
+              {current.agents.length > 0 && (
+                <ul className="divide-y rounded-md border">
+                  {current.agents.map((a) => (
+                    <li key={a.id} className="flex min-h-11 items-center gap-3 px-3 py-2">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-icon-chip">
+                        <Bot className="size-4 text-primary" />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm">
+                        {a.name}
+                        {!a.canMention && <span className="text-muted-foreground"> (no lo podés mencionar)</span>}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{a.kindLabel}</span>
+                      {canTouchAgents && a.canRemove && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8"
+                          aria-label={`Quitar al agente ${a.name}`}
+                          disabled={busy}
+                          onClick={() => void agentsCall("DELETE", a.id)}
+                        >
+                          <X className="size-4" />
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {canTouchAgents && current.addableAgents.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {current.addableAgents.map((a) => (
+                    <Button key={a.id} size="sm" variant="outline" disabled={busy} onClick={() => void agentsCall("POST", a.id)}>
+                      <Plus /> Sumar a {a.name}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {current.isMember && (
             <div className="flex flex-wrap gap-2 border-t pt-4">

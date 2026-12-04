@@ -2,12 +2,33 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { monthSpendUsd } from "@/lib/agents/budget";
+import { audienceSeesAgentSpend } from "@/lib/agents/access";
 import { formatLocalDate, formatLocalDateTime } from "@/lib/agents/schedule";
 import { collectionsConfigSchema, defaultCollectionsConfig, readCollectionsConfig, PLACEHOLDERS } from "@/lib/agents/collections/config";
 import { computeDebts, formatAmount, renderForDebt } from "@/lib/agents/collections/debts";
 import { buildCollectionsReport, montos } from "@/lib/agents/collections/report";
 import { runCollections } from "@/lib/agents/collections/run";
 import { NOT_HANDLED, type AgentKindImpl, type ToolContext } from "@/lib/agents/kinds/types";
+import { canSeeCollections } from "@/lib/money-visibility";
+
+/**
+ * Lo que muestra deudas, montos o cobrado: con alguien que no ve cobranzas
+ * leyendo (un OPERATOR en el canal), no se usa. `ver_ejecuciones` es común, pero
+ * el resumen de una ronda de cobranzas trae montos.
+ */
+const HERRAMIENTAS_CON_PLATA = new Set([
+  "ver_ejecuciones",
+  "ver_envios",
+  "ver_deudas",
+  "preparar_recordatorio",
+  "proponer_aprobacion",
+  "preparar_reporte",
+]);
+
+function audienceVeto(toolName: string, audienceRole: string): string | null {
+  if (canSeeCollections(audienceRole) || !HERRAMIENTAS_CON_PLATA.has(toolName)) return null;
+  return "En esta conversación hay personas que no ven cobranzas (deudas, montos, cobrado). Decí que eso se pregunta en tu chat propio, en Agentes.";
+}
 
 /** El agente de Cobranzas, enchufado a la base común (ronda, chat, configuración). */
 
@@ -104,8 +125,9 @@ async function runTool(name: string, input: Record<string, unknown>, ctx: ToolCo
         estado: agent.status,
         horario: agent.scheduleTime ? `${agent.scheduleTime} (días ${agent.scheduleDays})` : "sin horario, solo manual",
         proxima_ronda: agent.nextRunAt ? `${formatLocalDateTime(agent.nextRunAt)} (hora de Buenos Aires)` : null,
-        gasto_mes_usd: Number(gasto.toFixed(4)),
-        tope_mes_usd: Number(agent.monthlyBudgetUsd),
+        ...(audienceSeesAgentSpend(ctx.audienceRole)
+          ? { gasto_mes_usd: Number(gasto.toFixed(4)), tope_mes_usd: Number(agent.monthlyBudgetUsd) }
+          : {}),
         pendientes_de_aprobacion: pendientes,
         plazo_ventas_sin_plan_dias: config.defaultTermDays,
         deja_de_escribir_pasados_dias: config.escalateAfterDays,
@@ -264,6 +286,7 @@ export const collectionsKind: AgentKindImpl = {
   defaultConfig: defaultCollectionsConfig,
   readConfig: readCollectionsConfig,
   hasApprovals: true,
+  audienceVeto,
   role: "el agente de cobranzas del CRM de Kristall Film (láminas de polarizado). Trabajás como un empleado más: todos los días revisás quién debe, mandás avisos amables antes del vencimiento y preparás reclamos de pagos vencidos para que un SUPERADMIN los apruebe.",
   rules: [
     "No tenés acceso a emails, teléfonos ni datos personales de los clientes, y no los necesitás: el CRM completa el destinatario al mandar. Si te los piden, explicalo.",

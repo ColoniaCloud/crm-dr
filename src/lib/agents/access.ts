@@ -45,3 +45,12 @@ export function canChatWithAgent(role: string | undefined, agent: AgentLike, use
   if (role === "SUPERADMIN" || role === "ADMIN") return true;
   return role === "OPERATOR" && agent.operatorCanChat;
 }
+
+/**
+ * ¿El gasto del agente (US$ del mes, tope) puede ir en una respuesta? En su chat
+ * propio sí, como siempre. En un canal, solo si todos los que lo leen son
+ * SUPERADMIN: el gasto es de quien configura el agente.
+ */
+export function audienceSeesAgentSpend(audienceRole: string | undefined): boolean {
+  return audienceRole === undefined || audienceRole === "SUPERADMIN";
+}

@@ -880,19 +880,19 @@ model Remito {
 }
 
 model Payment {
-  id           String   @id @default(cuid())
-  number       Int      @unique @default(autoincrement())
-  saleId       String
-  sale         Sale     @relation(fields: [saleId], references: [id])
-  contactId    String
-  contact      Contact  @relation(fields: [contactId], references: [id])
-  amount       Decimal  @db.Decimal(10, 2)
-  currency     Currency @default(ARS)
-  exchangeRate Decimal? @db.Decimal(10, 4)
-  method       String?
-  reference    String?
-  notes        String?  @db.Text
-  paidAt       DateTime @default(now())
+  id              String   @id @default(cuid())
+  number          Int      @unique @default(autoincrement())
+  saleId          String
+  sale            Sale     @relation(fields: [saleId], references: [id])
+  contactId       String
+  contact         Contact  @relation(fields: [contactId], references: [id])
+  amount          Decimal  @db.Decimal(10, 2)
+  currency        Currency @default(ARS)
+  exchangeRate    Decimal? @db.Decimal(10, 4)
+  method          String?
+  reference       String?
+  notes           String?  @db.Text
+  paidAt          DateTime @default(now())
   /// Clave que manda quien registra el pago (hoy, el POS) para que un reintento
   /// no lo duplique: en la ruta, sin señal, el pago llega al CRM, la respuesta
   /// se pierde y el vendedor vuelve a tocar "Registrar". Con la misma clave el
@@ -901,9 +901,9 @@ model Payment {
   /// Índice común y NO @unique a propósito: un @unique nuevo sobre una tabla con
   /// filas hace que `prisma db push` pida --accept-data-loss, y el deploy del VPS
   /// lo rechaza. La unicidad la da el bloqueo de la venta (src/lib/payments.ts).
-  clientRequestId String? @db.VarChar(64)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  clientRequestId String?  @db.VarChar(64)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   auditLogs   PaymentAuditLog[]
   // Imputación a cuotas. Es OPCIONAL y solo sirve para mostrar qué cuota cubrió
@@ -2781,9 +2781,11 @@ model Agent {
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 
-  runs     AgentRun[]
-  actions  AgentAction[]
-  messages AgentMessage[]
+  runs         AgentRun[]
+  actions      AgentAction[]
+  messages     AgentMessage[]
+  /// Canales donde está sumado (CANALES.md, Fase 2).
+  channelLinks ChannelAgent[]
 
   @@index([status, nextRunAt])
   @@map("agents")
@@ -3309,6 +3311,7 @@ model Channel {
   lastMessageAt DateTime?
 
   members  ChannelMember[]
+  agents   ChannelAgent[]
   messages ChannelMessage[]
 
   @@index([kind, archivedAt])
@@ -3332,6 +3335,22 @@ model ChannelMember {
   @@map("channel_members")
 }
 
+/// Un agente sumado a una conversación: recién ahí se lo puede mencionar (decisión 4 de CANALES.md).
+/// Un solo par canal-agente, controlado en código (sin @@unique, ver el comentario del modelo Channel).
+model ChannelAgent {
+  id        String   @id @default(cuid())
+  channelId String
+  channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  agentId   String
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  addedById String
+  createdAt DateTime @default(now())
+
+  @@index([channelId, agentId])
+  @@index([agentId])
+  @@map("channel_agents")
+}
+
 model ChannelMessage {
   id            String               @id @default(cuid())
   channelId     String
@@ -3352,6 +3371,8 @@ model ChannelMessage {
   attachments   Json?
   /// Rol más bajo del canal con el que respondió un agente (Fase 2).
   audienceRole  String?
+  /// Respuesta de un agente: el mensaje donde lo mencionaron. Sirve para reintentar.
+  replyToId     String?
   error         String?              @db.Text
   inputTokens   Int                  @default(0)
   outputTokens  Int                  @default(0)
