@@ -143,6 +143,9 @@ export const config = {
   // Excluir por extensión es seguro: ninguna ruta de la app termina en una de
   // estas, así que no se destapa nada que estuviera protegido.
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:png|jpe?g|gif|webp|svg|ico|txt|xml|webmanifest)$).*)",
+    // `sw.js`: el service worker de los avisos push. El navegador lo vuelve a
+    // pedir solo para ver si cambió; con la sesión vencida no puede recibir
+    // un redirect a /login (la actualización falla y queda el viejo).
+    "/((?!_next/static|_next/image|favicon.ico|sw\\.js$|.*\\.(?:png|jpe?g|gif|webp|svg|ico|txt|xml|webmanifest)$).*)",
   ],
 };

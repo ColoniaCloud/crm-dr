@@ -43,6 +43,15 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // El service worker de los avisos push (public/sw.js). Sin caché: el
+        // navegador lo revisa en cada carga y toma una versión nueva enseguida.
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, max-age=0" },
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+        ],
+      },
+      {
         // La página que conecta números de WhatsApp carga el SDK de Meta y habla
         // con facebook.com (ver src/app/(dashboard)/whatsapp/conectar). Solo esta
         // ruta: el resto del CRM sigue sin poder cargar scripts de terceros.

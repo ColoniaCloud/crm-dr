@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { createNotifications } from "@/lib/push";
 import { esDemo } from "@/lib/demo-context";
 import { createLogger } from "@/lib/logger";
 import { notifySuperadmins, notifyUsersExcept } from "@/lib/agents/notify";
@@ -463,9 +464,9 @@ async function notifyResults(open: string[], resolved: string[], sources: Source
       select: { id: true },
     });
     if (users.length) {
-      await prisma.notification.createMany({
-        data: users.map((u) => ({ userId: u.id, type: payload.type, title: payload.title, message: payload.message, link: payload.link })),
-      });
+      await createNotifications(
+        users.map((u) => ({ userId: u.id, type: payload.type, title: payload.title, message: payload.message, link: payload.link })),
+      );
     }
   } catch (err) {
     log.error({ err }, "No se pudo avisar de las licitaciones nuevas");

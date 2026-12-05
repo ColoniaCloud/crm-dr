@@ -244,6 +244,7 @@ model User {
   quotes                      Quote[]
   assignedUnits               ProductUnit[]               @relation("UnitAssignedTo")
   notifications               Notification[]
+  pushSubscriptions           PushSubscription[]
   stockMovements              StockMovement[]
   activities                  ActivityLog[]               @relation("UserActivities")
   leadActivities              LeadActivity[]              @relation("LeadActivityUser")
@@ -1011,6 +1012,26 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@map("notifications")
+}
+
+/// Un celular (o navegador) donde el usuario prendió los avisos push. Cada
+/// aviso de la campanita sale también a todos sus dispositivos (src/lib/push.ts).
+/// `endpoint` identifica al dispositivo; sin @unique a propósito: un @unique
+/// nuevo frena el `db push` del deploy. La unicidad la asegura el upsert manual.
+model PushSubscription {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String    @db.VarChar(1024)
+  p256dh     String    @db.VarChar(255)
+  auth       String    @db.VarChar(255)
+  userAgent  String?   @db.VarChar(255)
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+
+  @@index([userId])
+  @@index([endpoint(length: 255)])
+  @@map("push_subscriptions")
 }
 
 model Competitor {

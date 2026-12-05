@@ -28,7 +28,7 @@ interface PWACtx {
 
 const PWAContext = createContext<PWACtx | null>(null);
 
-function usePWA() {
+export function usePWA() {
   const ctx = useContext(PWAContext);
   if (!ctx) throw new Error("usePWA must be used inside PWAInstallProvider");
   return ctx;

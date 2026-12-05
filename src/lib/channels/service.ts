@@ -1,5 +1,6 @@
 import { Prisma, type Agent, type Channel, type ChannelMessage } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { createNotifications } from "@/lib/push";
 import { escapeHtml } from "@/lib/notifications";
 import {
   canCreateChannels,
@@ -491,7 +492,7 @@ async function notify(
     }
   }
 
-  if (rows.length) await prisma.notification.createMany({ data: rows });
+  if (rows.length) await createNotifications(rows);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { createNotifications } from "@/lib/push";
 import { esDemo } from "@/lib/demo-context";
 import { logOperatorAction } from "@/lib/notifications";
 
@@ -207,8 +208,8 @@ export async function createTask(params: {
   });
 
   if (assignee && !esDemo()) {
-    await prisma.notification.create({
-      data: {
+    await createNotifications([
+      {
         userId: assignee.id,
         type: "TASK_ASSIGNED",
         title: "Nueva tarea asignada",
@@ -217,7 +218,7 @@ export async function createTask(params: {
         }`,
         link: "/assistant",
       },
-    });
+    ]);
   }
 
   const [dto] = await toTaskDTOs([task]);

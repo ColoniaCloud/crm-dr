@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { createNotifications } from "@/lib/push";
 import { esDemo } from "@/lib/demo-context";
 import { transporter, FROM, isSmtpConfigured } from "@/lib/mailer";
 import { escapeHtml } from "@/lib/notifications";
@@ -62,15 +63,15 @@ export async function deliverToUser(params: {
 
   try {
     if (params.channels.notification) {
-      await prisma.notification.create({
-        data: {
+      await createNotifications([
+        {
           userId: params.user.id,
           type: `AGENT_${params.type}`,
           title: params.subject,
           message: params.body.length > 500 ? `${params.body.slice(0, 497)}…` : params.body,
           link: params.link,
         },
-      });
+      ]);
     }
     if (mailReal) {
       const origin = (process.env.NEXTAUTH_URL || "https://crm.kristallfilm.com").replace(/\/$/, "");

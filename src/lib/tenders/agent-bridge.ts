@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { createNotifications } from "@/lib/push";
 import { createLogger } from "@/lib/logger";
 import { esDemo } from "@/lib/demo-context";
 import { jurisdictionByCode } from "@/lib/tenders/jurisdictions";
@@ -111,15 +112,15 @@ export async function announceRunToAgent(runId: string, news?: News): Promise<"a
           where = `/agents/${agent.id}`;
         }
         if (run.startedById) {
-          await prisma.notification.create({
-            data: {
+          await createNotifications([
+            {
               userId: run.startedById,
               type: "TENDERS_FOUND",
               title: `${agent.name} terminó la búsqueda`,
               message: summary.content.split("\n")[0].slice(0, 300),
               link: where,
             },
-          });
+          ]);
         }
         return "answered";
       }

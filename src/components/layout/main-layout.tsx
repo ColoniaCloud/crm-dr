@@ -11,6 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { canUseWhatsApp } from "@/lib/whatsapp/access";
 import { NotificationBell } from "@/components/layout/notification-bell";
+import { PushAutoSync } from "@/components/push/push-setup";
 import { ReleaseNotice } from "@/components/layout/release-notice";
 import { GlobalSearch } from "@/components/layout/global-search";
 import { CurrencyToggle } from "@/components/layout/currency-toggle";
@@ -102,6 +103,7 @@ export function MainLayout({ children, title }: MainLayoutProps) {
           </div>
 
           {status === "authenticated" && <MobileBottomNav />}
+          {status === "authenticated" && <PushAutoSync />}
 
           <PWAInstallModal />
           <ReleaseNotice />

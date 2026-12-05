@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { sanitizeHtml } from "@/lib/sanitize";
+import { PushCard } from "@/components/push/push-setup";
 import {
   Bell, BellOff, CheckCheck, Phone, CalendarDays, CheckCircle2,
   MessageSquare,
@@ -128,6 +129,8 @@ export default function NotificationsPage() {
           </Button>
         )}
       </div>
+
+      <PushCard />
 
       <Card>
         <CardHeader className="pb-3 flex flex-row items-center gap-2">

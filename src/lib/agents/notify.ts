@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { agentOwners } from "@/lib/agents/access";
 import { logOperatorAction } from "@/lib/notifications";
 import { esDemo } from "@/lib/demo-context";
+import { createNotifications } from "@/lib/push";
 import { transporter, FROM, isSmtpConfigured } from "@/lib/mailer";
 import { escapeHtml } from "@/lib/notifications";
 import { createLogger } from "@/lib/logger";
@@ -63,15 +64,15 @@ async function notifyUsers(who: Prisma.UserWhereInput, payload: Notice): Promise
     });
     if (admins.length === 0) return;
 
-    await prisma.notification.createMany({
-      data: admins.map((a) => ({
+    await createNotifications(
+      admins.map((a) => ({
         userId: a.id,
         type: payload.type,
         title: payload.title,
         message: payload.message,
         link: payload.link,
       })),
-    });
+    );
 
     // La base de desarrollo es una copia con los usuarios reales: probar una
     // ronda en local no tiene que llenarle la casilla al equipo.
