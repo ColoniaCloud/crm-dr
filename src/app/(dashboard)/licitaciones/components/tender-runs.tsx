@@ -47,7 +47,8 @@ export function TenderRuns({ refreshKey, running }: Props) {
               <CardContent className="p-4 space-y-1 text-sm">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="font-medium">{fmtDateTime(r.startedAt)}</span>
-                  <span className="text-muted-foreground">{r.trigger === "MANUAL" ? "manual" : "programada"}</span>
+                  <span className="text-muted-foreground">{r.trigger === "MANUAL" ? (r.agentId ? "pedida al agente" : "manual") : "programada"}
+                    {r.terms?.length ? ` · solo «${r.terms.join("», «")}»` : ""}</span>
                   <span className={r.status === "FAILED" ? "text-destructive" : ""}>
                     {r.status === "RUNNING" && <Loader2 className="h-3 w-3 mr-1 inline animate-spin" />}
                     {STATUS_TEXT[r.status]}

@@ -28,11 +28,17 @@ export class PortalSession {
     return this.request("GET", url);
   }
 
-  async post(url: string, form: URLSearchParams): Promise<PortalResponse> {
-    return this.request("POST", url, form.toString());
+  async post(url: string, form: URLSearchParams, extraHeaders: Record<string, string> = {}): Promise<PortalResponse> {
+    return this.request("POST", url, form.toString(), 0, extraHeaders);
   }
 
-  private async request(method: "GET" | "POST", url: string, body?: string, hops = 0): Promise<PortalResponse> {
+  private async request(
+    method: "GET" | "POST",
+    url: string,
+    body?: string,
+    hops = 0,
+    extraHeaders: Record<string, string> = {}
+  ): Promise<PortalResponse> {
     const res = await rawRequest(method, url, {
       "User-Agent": USER_AGENT,
       Accept: "text/html,application/xhtml+xml",
@@ -41,6 +47,7 @@ export class PortalSession {
       ...(body !== undefined
         ? { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": String(Buffer.byteLength(body)), Referer: url }
         : {}),
+      ...extraHeaders,
     }, body);
 
     for (const c of res.setCookie) {
@@ -92,7 +99,7 @@ function rawRequest(
             status: res.statusCode ?? 0,
             location: typeof res.headers.location === "string" ? res.headers.location : undefined,
             setCookie: Array.isArray(sc) ? sc : sc ? [sc] : [],
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: decodeBody(Buffer.concat(chunks), res.headers["content-type"]),
           });
         });
         res.on("error", reject);
@@ -103,6 +110,16 @@ function rawRequest(
     if (body !== undefined) req.write(body);
     req.end();
   });
+}
+
+/**
+ * Los portales viejos en PHP (Tucumán, La Rioja) responden en ISO-8859-1. Se
+ * respeta el charset de la cabecera o del `<meta>`; sin ninguno, UTF-8.
+ */
+function decodeBody(buf: Buffer, contentType: string | undefined): string {
+  const head = buf.subarray(0, 4096).toString("latin1");
+  const declared = (contentType?.match(/charset=([\w-]+)/i)?.[1] ?? head.match(/<meta[^>]+charset=["']?([\w-]+)/i)?.[1] ?? "utf-8").toLowerCase();
+  return /8859-1|latin1|windows-1252/.test(declared) ? buf.toString("latin1") : buf.toString("utf8");
 }
 
 /** Pausa entre pedidos al mismo portal, para no parecer un ataque. */

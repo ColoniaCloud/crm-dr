@@ -2732,6 +2732,9 @@ enum AgentKind {
   /// Supervisor del equipo: audita a los usuarios, les recuerda sus tareas y
   /// los guía con tareas que le encargan sus dueños.
   TEAM_SUPERVISOR
+  /// Tomás, el de licitaciones: sigue la vigía de /licitaciones, busca a pedido
+  /// y contesta en Canales. Solo SUPERADMIN.
+  TENDER_SCOUT
 }
 
 enum AgentStatus {
@@ -3240,6 +3243,11 @@ model TenderRun {
   startedById   String?
   startedAt     DateTime  @default(now())
   finishedAt    DateTime?
+  /// Búsqueda específica: solo estas palabras (null = las de siempre más las extra de la configuración).
+  terms         Json?
+  /// La pidió Tomás (el agente de licitaciones) desde una conversación: ahí avisa cuando termina.
+  agentId       String?
+  replyChannelId String?
 
   @@index([startedAt])
   @@map("tender_runs")

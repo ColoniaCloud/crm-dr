@@ -22,6 +22,10 @@ export type ChatCard =
   | { type: "guided_task"; userId: string; userName: string; title: string; notes: string; dueDate: string; priority: "HIGH" | "MEDIUM" | "LOW" }
   /** Mensaje puntual a un empleado propuesto por el Supervisor: se manda con un botón. */
   | { type: "user_message"; userId: string; userName: string; subject: string; body: string }
+  /** Cambio en la búsqueda automática de licitaciones propuesto por Tomás: se aplica con un botón. */
+  | { type: "tender_config"; description: string; patch: Record<string, unknown> }
+  /** Descartar, recuperar o anotar una licitación, propuesto por Tomás. */
+  | { type: "tender_mark"; tenderId: string; label: string; description: string; patch: { dismissed?: boolean; notes?: string } }
   /** Rastro de las consultas que hizo el agente. No se dibuja: vuelve en el historial. */
   | { type: "trace"; calls: string[] };
 
@@ -39,6 +43,8 @@ export interface ToolContext {
    * CANALES.md). Sin valor en el chat propio de `/agents`, donde lee quien pregunta.
    */
   audienceRole?: string;
+  /** La conversación de Canales donde le hablan, si es una (para contestar ahí lo que termina después). */
+  channelId?: string;
   cards: ChatCard[];
 }
 

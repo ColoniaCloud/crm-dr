@@ -50,7 +50,12 @@ export interface TeamConfig {
   alerts: { enabled: boolean; inactiveDays: number; overdueTasks: number; unansweredMailHours: number };
 }
 
-export type AgentConfig = CollectionsConfig | PrioritizerConfig | TeamConfig;
+export interface TenderScoutConfig {
+  closingSoonDays: number;
+  includeMaybe: boolean;
+}
+
+export type AgentConfig = CollectionsConfig | PrioritizerConfig | TeamConfig | TenderScoutConfig;
 
 export interface AgentDTO {
   id: string;
@@ -117,6 +122,8 @@ export type ChatCard =
   | { type: "config_patch"; description: string; patch: Record<string, unknown> }
   | { type: "guided_task"; userId: string; userName: string; title: string; notes: string; dueDate: string; priority: "HIGH" | "MEDIUM" | "LOW" }
   | { type: "user_message"; userId: string; userName: string; subject: string; body: string }
+  | { type: "tender_config"; description: string; patch: Record<string, unknown> }
+  | { type: "tender_mark"; tenderId: string; label: string; description: string; patch: { dismissed?: boolean; notes?: string } }
   | { type: "trace"; calls: string[] };
 
 export interface AgentMessageDTO {

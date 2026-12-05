@@ -15,13 +15,19 @@ const ENTITIES: Record<string, string> = {
   apos: "'",
   nbsp: " ",
   "#39": "'",
+  // Los portales en PHP (Tucumán, La Rioja) escriben los acentos como entidades.
+  aacute: "á", eacute: "é", iacute: "í", oacute: "ó", uacute: "ú",
+  Aacute: "Á", Eacute: "É", Iacute: "Í", Oacute: "Ó", Uacute: "Ú",
+  ntilde: "ñ", Ntilde: "Ñ", uuml: "ü", Uuml: "Ü",
+  ordm: "º", ordf: "ª", deg: "°", laquo: "«", raquo: "»",
+  ndash: "–", mdash: "—", hellip: "…", iexcl: "¡", iquest: "¿",
 };
 
 export function decodeEntities(s: string): string {
   return s
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
-    .replace(/&([a-z]+|#39);/gi, (m, name) => ENTITIES[name.toLowerCase()] ?? m);
+    .replace(/&([a-z]+|#39);/gi, (m, name) => ENTITIES[name] ?? ENTITIES[name.toLowerCase()] ?? m);
 }
 
 /** Texto visible de un pedazo de HTML, con los espacios colapsados. */

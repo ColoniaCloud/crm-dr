@@ -59,6 +59,10 @@ export type TenderRun = {
   error: string | null;
   startedAt: string;
   finishedAt: string | null;
+  /** Búsqueda específica: solo estas palabras. */
+  terms?: string[] | null;
+  /** La pidió Tomás desde una conversación. */
+  agentId?: string | null;
 };
 
 export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {

@@ -7,7 +7,7 @@ import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
 import { TENDER_ROLES } from "@/lib/tenders/access";
 import { CONFIG_ID, MAX_INTERVAL_DAYS, MIN_INTERVAL_DAYS, getTenderConfig } from "@/lib/tenders/config";
-import { JURISDICTIONS, cleanJurisdictions } from "@/lib/tenders/jurisdictions";
+import { JURISDICTIONS, PRIVATE_PORTALS, READER_SCOPE, cleanJurisdictions } from "@/lib/tenders/jurisdictions";
 import { cleanExtraTerms } from "@/lib/tenders/keywords";
 import { firstRunFrom, nextRunAfter } from "@/lib/tenders/dates";
 
@@ -26,9 +26,10 @@ export async function GET() {
         name: j.name,
         portalUrl: j.portalUrl,
         hasReader: Boolean(j.reader),
-        onlyUpcoming: j.reader?.kind === "comprar-proxima",
+        onlyUpcoming: j.reader ? READER_SCOPE[j.reader.kind] === "upcoming" : false,
         note: j.note ?? null,
       })),
+      privatePortals: PRIVATE_PORTALS,
       limits: { minIntervalDays: MIN_INTERVAL_DAYS, maxIntervalDays: MAX_INTERVAL_DAYS },
     });
   } catch (err) {

@@ -108,6 +108,9 @@ export function directKeyFor(userIds: string[]): string {
 /** Por qué un agente no puede estar en esta conversación, o null si puede. */
 export function agentBlockedIn(agent: { kind: string; visibleToUserIds?: unknown }, memberIds: string[], isPublic: boolean): string | null {
   if (agent.kind === "TEAM_SUPERVISOR") return "El Supervisor del equipo no entra a canales: su chat es el de Agentes.";
+  if (agent.kind === "TENDER_SCOUT" && isPublic) {
+    return "Tomás habla de licitaciones, que solo ven los SUPERADMIN: entra a canales privados y mensajes directos, no a públicos ni a fichas.";
+  }
   const owners = agentOwners(agent);
   if (!owners) return null;
   if (isPublic || memberIds.some((id) => !owners.includes(id))) {

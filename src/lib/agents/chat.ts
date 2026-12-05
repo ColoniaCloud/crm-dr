@@ -172,6 +172,8 @@ export async function runAgentChat(params: {
   model?: string;
   audienceRole?: string;
   setting?: ChatSetting;
+  /** Conversación de Canales donde responde (no viene en el chat propio). */
+  channelId?: string;
 }): Promise<AgentChatResult> {
   const { agent } = params;
   if (!aiAvailable()) {
@@ -188,7 +190,13 @@ export async function runAgentChat(params: {
 
   const model = params.model ?? modelFor(agent);
   const tipo = kindImpl(agent.kind);
-  const ctx: ToolContext = { agentId: agent.id, actor: params.actor, audienceRole: params.audienceRole, cards: [] };
+  const ctx: ToolContext = {
+    agentId: agent.id,
+    actor: params.actor,
+    audienceRole: params.audienceRole,
+    channelId: params.channelId,
+    cards: [],
+  };
   const calls: string[] = [];
   const conTraza = () => (calls.length ? [...ctx.cards, { type: "trace" as const, calls }] : ctx.cards);
   const tools = [...COMMON_TOOLS, ...tipo.tools].filter(

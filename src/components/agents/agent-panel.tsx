@@ -16,10 +16,11 @@ import { cn } from "@/lib/utils";
 import { ScheduleFields } from "@/components/agents/schedule-fields";
 import {
   apiJson, formatDateTimeAR, usd,
-  type AgentActionDTO, type AgentConfig, type AgentDTO, type AgentRunDTO, type CollectionsConfig, type PrioritizerConfig, type TeamConfig,
+  type AgentActionDTO, type AgentConfig, type AgentDTO, type AgentRunDTO, type CollectionsConfig, type PrioritizerConfig, type TeamConfig, type TenderScoutConfig,
 } from "@/components/agents/types";
 import { PrioritizerSettings, TodayLists } from "@/components/agents/prioritizer-panel";
 import { TeamOverview, TeamSettings } from "@/components/agents/team-panel";
+import { TenderOverview, TenderScoutSettings } from "@/components/agents/tender-panel";
 import { useSession } from "next-auth/react";
 
 export interface AgentDetailExtras {
@@ -58,6 +59,12 @@ export function AgentPanel({
         { id: "runs", label: "Ejecuciones" },
         ...(agent.permissions.configure ? [{ id: "config", label: "Configuración" }] : []),
       ]
+    : agent.kind === "TENDER_SCOUT"
+    ? [
+        { id: "tenders", label: "Licitaciones" },
+        { id: "runs", label: "Ejecuciones" },
+        ...(agent.permissions.configure ? [{ id: "config", label: "Configuración" }] : []),
+      ]
     : agent.hasApprovals
     ? [
         { id: "pending", label: `Pendientes${agent.pendingCount ? ` (${agent.pendingCount})` : ""}` },
@@ -90,6 +97,10 @@ export function AgentPanel({
               <ActionsList agent={agent} status={null} refreshKey={refreshKey} onChanged={onChanged} />
             </TabsContent>
           </>
+        ) : agent.kind === "TENDER_SCOUT" ? (
+          <TabsContent value="tenders" className="mt-0">
+            <TenderOverview agent={agent} refreshKey={refreshKey} />
+          </TabsContent>
         ) : agent.hasApprovals ? (
           <>
             <TabsContent value="pending" className="mt-0">
@@ -533,6 +544,8 @@ function ConfigForm({ agent, extras, onChanged }: { agent: AgentDTO; extras: Age
           currentUserId={session?.user?.id}
           extras={extras}
         />
+      ) : agent.kind === "TENDER_SCOUT" ? (
+        <TenderScoutSettings config={config as TenderScoutConfig} setConfig={setConfig} />
       ) : (
         <PrioritizerSettings config={config as PrioritizerConfig} setConfig={setConfig} extras={extras} />
       )}

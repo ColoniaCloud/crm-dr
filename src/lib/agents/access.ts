@@ -14,7 +14,13 @@
  * lo vea un SUPERADMIN al que audita.
  */
 
-type AgentLike = { operatorCanChat: boolean; visibleToUserIds?: unknown };
+type AgentLike = { operatorCanChat: boolean; visibleToUserIds?: unknown; kind?: string };
+
+/**
+ * Tipos que manejan datos que solo ve un SUPERADMIN (Tomás y las licitaciones):
+ * un ADMIN no chatea con ellos aunque sea ADMIN.
+ */
+const SUPERADMIN_ONLY_KINDS = new Set(["TENDER_SCOUT"]);
 
 /** Los dueños del agente, o null si su visibilidad es la normal por rol. */
 export function agentOwners(agent: { visibleToUserIds?: unknown }): string[] | null {
@@ -42,6 +48,7 @@ export function canApproveAgentActions(role: string | undefined, agent?: AgentLi
 export function canChatWithAgent(role: string | undefined, agent: AgentLike, userId?: string): boolean {
   const owners = agentOwners(agent);
   if (owners) return Boolean(userId && owners.includes(userId));
+  if (agent.kind && SUPERADMIN_ONLY_KINDS.has(agent.kind)) return role === "SUPERADMIN";
   if (role === "SUPERADMIN" || role === "ADMIN") return true;
   return role === "OPERATOR" && agent.operatorCanChat;
 }

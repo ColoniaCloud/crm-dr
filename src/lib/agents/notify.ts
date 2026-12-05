@@ -49,6 +49,11 @@ export async function notifySuperadmins(payload: Notice): Promise<void> {
   return notifyUsers({ role: "SUPERADMIN" }, payload);
 }
 
+/** A los SUPERADMIN menos algunos (los que ya lo leyeron en un canal). */
+export async function notifyUsersExcept(payload: Notice, exceptUserIds: string[]): Promise<void> {
+  return notifyUsers({ role: "SUPERADMIN", id: { notIn: exceptUserIds } }, payload);
+}
+
 async function notifyUsers(who: Prisma.UserWhereInput, payload: Notice): Promise<void> {
   if (esDemo()) return;
   try {

@@ -271,6 +271,7 @@ export async function runAgentReply(messageId: string): Promise<void> {
       actor: { userId: actorUser.id, name: actorUser.name, role: actorUser.role },
       history,
       audienceRole,
+      channelId: channel.id,
       setting: {
         intro: [
           `Estás en ${where} del CRM. Te leen ${readers}. Hoy es ${hoy}.`,

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, ClipboardList, FileDown, Inbox, Loader2, Mail, Play, Send, Trash2, Wand2 } from "@/components/icons";
+import { Bot, Check, ClipboardList, FileDown, Gavel, Inbox, Loader2, Mail, Play, Send, Trash2, Wand2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ChatInput, ChatInputKeys, ChatInputMic, ChatInputTextArea } from "@/components/ui/chat-input";
 import { ChatBrand, ChatFooterBar, ChatSuggestions, useChatModel } from "@/components/chat/chat-composer";
@@ -21,6 +21,12 @@ const SUGERENCIAS: Record<string, string[]> = {
     "¿Cómo salieron los contactos esta semana?",
     "¿Qué viene en la cola?",
     "Poné los talleres de Mendoza más arriba",
+  ],
+  TENDER_SCOUT: [
+    "¿Cómo viene la búsqueda automática?",
+    "¿Qué licitaciones abiertas hay y cuándo cierran?",
+    "Buscá «blindaje» en Tucumán y en el Boletín Oficial",
+    "¿Quién ganó las últimas que se resolvieron?",
   ],
   TEAM_SUPERVISOR: [
     "¿Cómo viene el equipo esta semana?",
@@ -181,6 +187,44 @@ function CardShell({ icon, title, children }: { icon: ReactNode; title: string; 
 }
 
 /** Lo mínimo del agente que necesita una tarjeta: a qué endpoints pegarle y qué puede hacer quien mira. */
+type TenderConfigDTO = {
+  enabled: boolean;
+  intervalDays: number;
+  jurisdictions: string[];
+  extraTerms: string[];
+  notifyByEmail: boolean;
+};
+
+/** Lee la configuración actual de la vigía, le aplica el cambio de Tomás y la guarda entera. */
+async function applyTenderConfigPatch(patch: Record<string, unknown>) {
+  const { config } = await apiJson<{ config: TenderConfigDTO }>("/api/tenders/config");
+  const add = Array.isArray(patch.addJurisdictions) ? (patch.addJurisdictions as string[]) : [];
+  const remove = new Set(Array.isArray(patch.removeJurisdictions) ? (patch.removeJurisdictions as string[]) : []);
+  const next: TenderConfigDTO = {
+    enabled: typeof patch.enabled === "boolean" ? patch.enabled : config.enabled,
+    intervalDays: typeof patch.intervalDays === "number" ? patch.intervalDays : config.intervalDays,
+    jurisdictions: [...new Set([...config.jurisdictions, ...add])].filter((c) => !remove.has(c)),
+    extraTerms: Array.isArray(patch.extraTerms) ? (patch.extraTerms as string[]) : config.extraTerms,
+    notifyByEmail: typeof patch.notifyByEmail === "boolean" ? patch.notifyByEmail : config.notifyByEmail,
+  };
+  await apiJson("/api/tenders/config", { method: "PUT", body: JSON.stringify(next) });
+}
+
+function TenderConfigSummary({ patch }: { patch: Record<string, unknown> }) {
+  const items: string[] = [];
+  if (typeof patch.enabled === "boolean") items.push(patch.enabled ? "Reanudar la búsqueda automática" : "Pausar la búsqueda automática");
+  if (typeof patch.intervalDays === "number") items.push(`Buscar cada ${patch.intervalDays} días`);
+  if (Array.isArray(patch.addJurisdictions)) items.push(`Sumar: ${(patch.addJurisdictions as string[]).join(", ")}`);
+  if (Array.isArray(patch.removeJurisdictions)) items.push(`Sacar: ${(patch.removeJurisdictions as string[]).join(", ")}`);
+  if (Array.isArray(patch.extraTerms)) items.push(`Palabras extra: ${(patch.extraTerms as string[]).join(", ") || "ninguna"}`);
+  if (typeof patch.notifyByEmail === "boolean") items.push(patch.notifyByEmail ? "Avisar también por mail" : "Avisar solo con la campanita");
+  return items.length ? (
+    <ul className="mt-1 list-disc pl-4 text-xs">
+      {items.map((t) => <li key={t}>{t}</li>)}
+    </ul>
+  ) : null;
+}
+
 export type CardAgent = {
   id: string;
   /** `chat`: en un canal puede leer alguien que no chatea con el agente; sus endpoints no le responden. */
@@ -524,6 +568,62 @@ export function CardView({
                     body: JSON.stringify({ patch: card.patch, description: card.description }),
                   });
                   return "Cambio aplicado. Rige desde la próxima ronda.";
+                })
+              }
+            >
+              Aplicar
+            </Button>
+          ) : !agent.permissions.configure ? (
+            sinPermiso
+          ) : null}
+          {pie}
+        </CardShell>
+      );
+
+    case "tender_config":
+      return (
+        <CardShell icon={<Gavel className="h-3.5 w-3.5" />} title="Cambio en la búsqueda de licitaciones">
+          <p>{card.description}</p>
+          <TenderConfigSummary patch={card.patch} />
+          {agent.permissions.configure && !done ? (
+            <Button
+              size="sm"
+              className="mt-2"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  await applyTenderConfigPatch(card.patch);
+                  return "Cambio aplicado en Licitaciones.";
+                })
+              }
+            >
+              Aplicar
+            </Button>
+          ) : !agent.permissions.configure ? (
+            sinPermiso
+          ) : null}
+          {pie}
+        </CardShell>
+      );
+
+    case "tender_mark":
+      return (
+        <CardShell icon={<Gavel className="h-3.5 w-3.5" />} title="Licitación">
+          <p className="font-medium">{card.label}</p>
+          {card.description && <p className="mt-1 text-muted-foreground">{card.description}</p>}
+          <ul className="mt-1 list-disc pl-4 text-xs">
+            {card.patch.dismissed !== undefined && <li>{card.patch.dismissed ? "Descartarla" : "Recuperarla"}</li>}
+            {card.patch.notes !== undefined && <li className="whitespace-pre-wrap">Nota: {card.patch.notes || "(borrar la nota)"}</li>}
+          </ul>
+          {agent.permissions.configure && !done ? (
+            <Button
+              size="sm"
+              className="mt-2"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  await apiJson(`/api/tenders/${card.tenderId}`, { method: "PATCH", body: JSON.stringify(card.patch) });
+                  return "Listo.";
                 })
               }
             >

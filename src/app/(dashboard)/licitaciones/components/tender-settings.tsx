@@ -14,6 +14,7 @@ type Loaded = {
   config: TenderConfig;
   jurisdictions: JurisdictionInfo[];
   limits: { minIntervalDays: number; maxIntervalDays: number };
+  privatePortals?: { name: string; url: string; note: string }[];
 };
 
 export function TenderSettings({ running, onStarted }: Props) {
@@ -232,6 +233,29 @@ export function TenderSettings({ running, onStarted }: Props) {
           <Input value={termsText} onChange={(e) => setTermsText(e.target.value)} placeholder="PPF, blindaje" aria-label="Palabras extra" />
         </CardContent>
       </Card>
+
+      {!!data.privatePortals?.length && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">Llamados de privados</CardTitle>
+            <CardDescription>
+              No se buscan solos: piden cuenta y registro como proveedor. Quedan acá para revisarlos a mano.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2 text-sm">
+              {data.privatePortals.map((p) => (
+                <li key={p.url}>
+                  <a href={p.url} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline inline-flex items-center gap-1">
+                    {p.name} <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <span className="block text-muted-foreground">{p.note}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
 
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       {message && <p className="text-sm" role="status">{message}</p>}
