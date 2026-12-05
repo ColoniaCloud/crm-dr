@@ -248,6 +248,8 @@ export const prioritizerKind: AgentKindImpl = {
   defaultConfig: defaultPrioritizerConfig,
   readConfig: readPrioritizerConfig,
   hasApprovals: false,
+  // Leads y visitas: lo ve todo el equipo.
+  noticeMinRole: "OPERATOR",
   role: "el agente que prioriza leads en el CRM de Kristall Film (láminas de polarizado). Todos los días ordenás los leads sin contactar por sector y zona, repartís los que no tienen vendedor y le armás a cada vendedor su lista del día como tareas, con por qué y qué decirle. No le escribís a ningún lead: el contacto lo hace el vendedor.",
   rules: [
     "No tenés acceso a teléfonos ni emails de los leads: los ve el vendedor en su tarea y en su mail. Si te los piden, explicalo.",

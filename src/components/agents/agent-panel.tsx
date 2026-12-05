@@ -520,6 +520,8 @@ function ConfigForm({ agent, extras, onChanged }: { agent: AgentDTO; extras: Age
         )}
       </Section>
 
+      <NoticeChannelField agent={agent} />
+
       {agent.kind === "COLLECTIONS" ? (
         <CollectionsSettings config={config as CollectionsConfig} setConfig={setConfig} extras={extras} reinclude={reinclude} />
       ) : agent.kind === "TEAM_SUPERVISOR" ? (
@@ -546,6 +548,103 @@ function ConfigForm({ agent, extras, onChanged }: { agent: AgentDTO; extras: Age
   );
 }
 
+
+// ─── Canal de avisos (CANALES.md, Fase 4) ────────────────────────────────────
+
+type NoticeOption = { id: string; title: string; isPrivate: boolean; blocked: string | null };
+const NONE = "__none__";
+
+/** Dónde publica el parte de cada ronda. Se guarda al elegir, aparte de "Guardar cambios". */
+function NoticeChannelField({ agent }: { agent: AgentDTO }) {
+  const [data, setData] = useState<{ current: string | null; options: NoticeOption[] } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (agent.kind === "TEAM_SUPERVISOR") return;
+    let alive = true;
+    apiJson<{ current: string | null; options: NoticeOption[] }>(`/api/agents/${agent.id}/notice-channel`)
+      .then((d) => alive && setData(d))
+      .catch((e: Error) => alive && setMsg({ ok: false, text: e.message }));
+    return () => {
+      alive = false;
+    };
+  }, [agent.id, agent.kind]);
+
+  if (agent.kind === "TEAM_SUPERVISOR") {
+    return (
+      <Section title="Canal de avisos">
+        <p className="text-xs text-muted-foreground">El Supervisor del equipo no publica en canales: sus avisos van solo a sus dueños.</p>
+      </Section>
+    );
+  }
+
+  async function choose(value: string) {
+    setSaving(true);
+    setMsg(null);
+    try {
+      const d = await apiJson<{ current: string | null; options: NoticeOption[] }>(`/api/agents/${agent.id}/notice-channel`, {
+        method: "PUT",
+        body: JSON.stringify({ channelId: value === NONE ? null : value }),
+      });
+      setData(d);
+      setMsg({ ok: true, text: value === NONE ? "Los avisos vuelven a la campanita." : "Guardado. El agente quedó sumado al canal." });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const current = data?.options.find((o) => o.id === data.current);
+  const blocked = data?.options.filter((o) => o.blocked && o.id !== data.current) ?? [];
+
+  return (
+    <Section title="Canal de avisos">
+      <p className="text-xs text-muted-foreground">
+        Publica ahí el parte de cada ronda y lo que hoy manda a la campanita. Quien está en el canal deja de recibir la
+        campanita y el mail de esas rondas; los dueños que no están, los siguen recibiendo.
+      </p>
+      {!data && !msg ? (
+        <Loading />
+      ) : data ? (
+        <Select value={data.current ?? NONE} onValueChange={(v) => void choose(v)} disabled={saving}>
+          <SelectTrigger aria-label="Canal de avisos">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE}>Ninguno: solo la campanita</SelectItem>
+            {data.options.map((o) => (
+              <SelectItem key={o.id} value={o.id} disabled={Boolean(o.blocked) && o.id !== data.current}>
+                #{o.title}
+                {o.isPrivate ? " (privado)" : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+      {current?.blocked && (
+        <p className="flex gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          No está publicando en #{current.title}: {current.blocked} Mientras tanto, los avisos van a la campanita.
+        </p>
+      )}
+      {blocked.length > 0 && (
+        <ul className="space-y-0.5 text-xs text-muted-foreground">
+          {blocked.map((o) => (
+            <li key={o.id}>
+              #{o.title}: {o.blocked}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && data.options.length === 0 && (
+        <p className="text-xs text-muted-foreground">No estás en ningún canal. Creá uno o uníte en Canales.</p>
+      )}
+      {msg && <p className={cn("text-xs", msg.ok ? "text-emerald-600" : "text-destructive")}>{msg.text}</p>}
+    </Section>
+  );
+}
 
 function CollectionsSettings({
   config,

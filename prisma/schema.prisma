@@ -2796,6 +2796,10 @@ model Agent {
   visibleToUserIds Json?
   /// Mes ("2026-10") en que ya se avisó el 80 % del tope, para avisar una sola vez.
   budgetWarnedFor  String?
+  /// Canal donde publica el parte de cada ronda y sus avisos (CANALES.md, Fase 4).
+  /// Sin relación: si el canal ya no sirve (archivado, lo lee alguien que no
+  /// debe), los avisos vuelven a la campanita de sus dueños.
+  noticeChannelId  String?
   createdById      String
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt

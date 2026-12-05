@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildAgentHistory, lowestRole, redactContactData, type ContextRow } from "@/lib/channels/agent-context";
 import { agentBlockedIn, canSeeChannel, canSeeRecordType, isOpenConversation, rolesThatSee } from "@/lib/channels/access";
+import { roundPostContent } from "@/lib/channels/agent-posts";
 
 describe("redactContactData", () => {
   it("tapa emails, teléfonos y documentos", () => {
@@ -134,5 +135,24 @@ describe("conversaciones de registro", () => {
     expect(isOpenConversation({ kind: "RECORD", isPrivate: false })).toBe(true);
     expect(isOpenConversation({ kind: "CHANNEL", isPrivate: true })).toBe(false);
     expect(agentBlockedIn({ kind: "COLLECTIONS", visibleToUserIds: ["a"] }, ["a"], isOpenConversation({ kind: "RECORD", isPrivate: false }))).not.toBeNull();
+  });
+});
+
+describe("roundPostContent", () => {
+  it("el parte arriba y cada aviso con su detalle, como mucho 25 líneas", () => {
+    const detail = Array.from({ length: 30 }, (_, i) => `Cliente ${i + 1}`);
+    const text = roundPostContent({
+      trigger: "SCHEDULE",
+      summary: "Revisé 12 deudas.",
+      notices: [{ title: "Cobranzas: 30 reclamo(s) para aprobar", message: "Esperan tu aprobación.", detail }],
+    });
+    expect(text.startsWith("**Ronda programada** — Revisé 12 deudas.")).toBe(true);
+    expect(text).toContain("**Cobranzas: 30 reclamo(s) para aprobar**\nEsperan tu aprobación.\n• Cliente 1");
+    expect(text).toContain("• Cliente 25");
+    expect(text).not.toContain("Cliente 26");
+  });
+
+  it("sin avisos, solo el parte", () => {
+    expect(roundPostContent({ trigger: "MANUAL", summary: "Nada nuevo.", notices: [] })).toBe("**Ronda manual** — Nada nuevo.");
   });
 });

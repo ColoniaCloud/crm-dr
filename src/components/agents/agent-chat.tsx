@@ -419,6 +419,15 @@ export function CardView({
       );
 
     case "pending_link":
+      // En un canal lo ve gente que quizás no puede abrir el agente: ahí va sin link.
+      if (agent.permissions.chat === false) {
+        return (
+          <span className="flex w-fit items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+            <Inbox className="h-3.5 w-3.5" />
+            {card.count} reclamo(s) esperando aprobación
+          </span>
+        );
+      }
       return (
         <button
           type="button"

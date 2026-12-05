@@ -36,6 +36,8 @@ export interface ChannelAgentDto {
   canMention: boolean;
   /** Quien mira lo configura: lo puede sumar o quitar. */
   canRemove: boolean;
+  /** Publica acá el parte de sus rondas (Fase 4). */
+  postsHere: boolean;
 }
 
 export interface ChannelDetail extends ChannelSummary {

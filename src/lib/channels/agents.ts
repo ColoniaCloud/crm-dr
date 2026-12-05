@@ -77,7 +77,7 @@ export async function agentsForViewer(
   if (c.kind === "RECORD") {
     const agents = await mentionableRecordAgents(viewer);
     return {
-      agents: agents.map((a) => ({ id: a.id, name: a.name, kindLabel: kindInfo(a.kind).label, canMention: true, canRemove: false })),
+      agents: agents.map((a) => ({ id: a.id, name: a.name, kindLabel: kindInfo(a.kind).label, canMention: true, canRemove: false, postsHere: false })),
       addableAgents: [],
     };
   }
@@ -93,6 +93,7 @@ export async function agentsForViewer(
     kindLabel: kindInfo(a.kind).label,
     canMention: canChatWithAgent(viewer.role, a, viewer.userId),
     canRemove: canConfigureAgents(viewer.role, a, viewer.userId),
+    postsHere: a.noticeChannelId === c.id,
   });
   return {
     // Uno sumado sigue en la lista aunque quien mira no pueda chatear con él: lo ve contestar igual.
@@ -133,6 +134,10 @@ export async function removeAgentFromChannel(channelId: string, agentId: string,
     throw new ChannelError(404, "No existe ese agente o no lo podés configurar");
   }
   await prisma.channelAgent.deleteMany({ where: { channelId, agentId } });
+  // Si publicaba sus rondas acá, deja de hacerlo: los avisos vuelven a la campanita.
+  if (agent.noticeChannelId === channelId) {
+    await prisma.agent.update({ where: { id: agentId }, data: { noticeChannelId: null } });
+  }
   return agent;
 }
 

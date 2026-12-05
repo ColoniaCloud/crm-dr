@@ -384,6 +384,7 @@ export function ChannelSettingsDialog({
                       <span className="min-w-0 flex-1 truncate text-sm">
                         {a.name}
                         {!a.canMention && <span className="text-muted-foreground"> (no lo podés mencionar)</span>}
+                        {a.postsHere && <span className="block text-xs text-muted-foreground">Publica acá el parte de sus rondas</span>}
                       </span>
                       <span className="text-xs text-muted-foreground">{a.kindLabel}</span>
                       {canTouchAgents && a.canRemove && (

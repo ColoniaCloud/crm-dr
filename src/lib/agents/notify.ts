@@ -21,11 +21,19 @@ type Notice = {
 /**
  * Aviso sobre un agente: a sus dueños si los tiene (decisión del Supervisor del
  * equipo: nadie más se entera de lo que hace), si no a los SUPERADMIN.
+ *
+ * `exceptUserIds`: quienes ya lo leyeron en el canal de avisos del agente
+ * (CANALES.md, Fase 4) y no necesitan además la campanita y el mail.
  */
-export async function notifyAgentOwners(agentId: string, payload: Notice): Promise<void> {
+export async function notifyAgentOwners(
+  agentId: string,
+  payload: Notice,
+  options: { exceptUserIds?: string[] } = {}
+): Promise<void> {
   const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { visibleToUserIds: true } });
   const owners = agent ? agentOwners(agent) : null;
-  return notifyUsers(owners ? { id: { in: owners } } : { role: "SUPERADMIN" }, payload);
+  const who: Prisma.UserWhereInput = owners ? { id: { in: owners } } : { role: "SUPERADMIN" };
+  return notifyUsers(options.exceptUserIds?.length ? { AND: [who, { id: { notIn: options.exceptUserIds } }] } : who, payload);
 }
 
 /**

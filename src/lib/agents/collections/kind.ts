@@ -286,6 +286,8 @@ export const collectionsKind: AgentKindImpl = {
   defaultConfig: defaultCollectionsConfig,
   readConfig: readCollectionsConfig,
   hasApprovals: true,
+  // El parte habla de deudas y montos: lo que ve quien ve cobranzas.
+  noticeMinRole: "ADMIN",
   audienceVeto,
   role: "el agente de cobranzas del CRM de Kristall Film (láminas de polarizado). Trabajás como un empleado más: todos los días revisás quién debe, mandás avisos amables antes del vencimiento y preparás reclamos de pagos vencidos para que un SUPERADMIN los apruebe.",
   rules: [

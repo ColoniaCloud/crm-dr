@@ -82,6 +82,12 @@ export interface AgentKindImpl {
    * error, o null si se puede.
    */
   audienceVeto?: (toolName: string, audienceRole: string) => string | null;
+  /**
+   * El rol más bajo que puede leer el parte de sus rondas y sus avisos en un
+   * canal (CANALES.md, Fase 4). Sin esto, solo un canal que leen únicamente
+   * SUPERADMIN.
+   */
+  noticeMinRole?: "OPERATOR" | "ADMIN" | "SUPERADMIN";
   run: (params: { agent: Agent; runId: string; now: Date }) => Promise<KindRunResult>;
   /**
    * Trabajo liviano que corre en cada llamada del cron (cada 15 min) mientras el
