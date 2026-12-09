@@ -30,6 +30,9 @@ import {
 } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
 import { useCurrency } from "@/contexts/currency-context";
+import { similarExistingLine, suggestWebFields, type SuggestedField } from "@/lib/web-catalog-suggest";
+
+type WebSuggestedSources = Partial<Record<SuggestedField, string>>;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const SUBCATEGORIES: Record<string, { value: string; label: string }[]> = {
@@ -194,6 +197,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     warrantyEnabled: false, rollWarrantyMonths: "24", installWarrantyMonths: "12", maxInstallations: "15",
     ...EMPTY_WEB_FORM,
   });
+  /** Campos web que se completaron solos al abrir, y de dónde salió cada uno. */
+  const [webSuggested, setWebSuggested] = useState<WebSuggestedSources>({});
   const [discounts, setDiscounts] = useState<Discount[]>([]);
   const [priceTiers, setPriceTiers] = useState<PriceTier[]>([]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -224,6 +229,16 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
   }
 
   function populateForm(data: ProductDetail) {
+    const webNow = {
+      vlt: data.vlt != null ? String(data.vlt) : "",
+      technology: data.technology ?? "",
+      warrantyYears: data.warrantyYears != null ? String(data.warrantyYears) : "",
+    };
+    // Campos web vacíos: se completan con lo que la ficha ya dice (lib/web-catalog-suggest.ts).
+    const suggestions = suggestWebFields(data, webNow);
+    setWebSuggested(
+      Object.fromEntries(Object.entries(suggestions).map(([k, s]) => [k, s.source])) as WebSuggestedSources,
+    );
     setForm({
       name: data.name,
       category: data.category,
@@ -249,13 +264,13 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       webPrice: data.webPrice != null ? String(data.webPrice) : "",
       webLine: data.webLine ?? "",
       webTier: data.webTier ?? "",
-      technology: data.technology ?? "",
-      vlt: data.vlt != null ? String(data.vlt) : "",
+      technology: suggestions.technology?.value ?? webNow.technology,
+      vlt: suggestions.vlt?.value ?? webNow.vlt,
       uvr: data.uvr != null ? String(data.uvr) : "",
       ir: data.ir != null ? String(data.ir) : "",
       thicknessValue: data.thicknessValue != null ? String(Number(data.thicknessValue)) : "",
       thicknessUnit: data.thicknessUnit ?? "",
-      warrantyYears: data.warrantyYears != null ? String(data.warrantyYears) : "",
+      warrantyYears: suggestions.warrantyYears?.value ?? webNow.warrantyYears,
     });
     setDiscounts(data.discounts.map((d) => ({ ...d, value: Number(d.value), label: d.label ?? "" })));
     const rawTiers = (data as ProductDetail & { priceTiers?: PriceTier[] }).priceTiers ?? [];
@@ -1030,7 +1045,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               )}
             </div>
 
-            <WebCatalogSection form={form} setForm={setForm} />
+            <WebCatalogSection form={form} setForm={setForm} suggested={webSuggested} setSuggested={setWebSuggested} />
 
             {/* Garantía */}
             <div className="space-y-2 rounded-md border px-3 py-3">
@@ -1207,8 +1222,25 @@ type WebForm = typeof EMPTY_WEB_FORM & { brand: string; sku: string; price: stri
  * que muestra kristallfilm.com (y lo que leen Google y Meta), unos minutos
  * después de guardar. Ver src/lib/web-catalog.ts.
  */
-function WebCatalogSection<F extends WebForm>({ form, setForm }: { form: F; setForm: (f: F) => void }) {
-  const set = (patch: Partial<WebForm>) => setForm({ ...form, ...patch });
+function WebCatalogSection<F extends WebForm>({
+  form, setForm, suggested, setSuggested,
+}: {
+  form: F;
+  setForm: (f: F) => void;
+  suggested: WebSuggestedSources;
+  setSuggested: (s: WebSuggestedSources) => void;
+}) {
+  const set = (patch: Partial<WebForm>) => {
+    setForm({ ...form, ...patch });
+    // Lo que el usuario toca deja de ser una sugerencia.
+    const touched = Object.keys(patch).filter((k) => k in suggested);
+    if (touched.length) {
+      const next = { ...suggested };
+      for (const k of touched) delete next[k as SuggestedField];
+      setSuggested(next);
+    }
+  };
+  const lineas = useWebLines();
   const marcaOk = esMarcaKristall(form.brand);
   const faltaParaPublicar = !marcaOk
     ? "Solo se publican productos de marca Kristall (campo Marca)."
@@ -1245,8 +1277,20 @@ function WebCatalogSection<F extends WebForm>({ form, setForm }: { form: F; setF
         />
       </div>
 
+      {Object.keys(suggested).length > 0 && (
+        <p className="flex items-start gap-1.5 rounded-md bg-primary/5 px-2.5 py-2 text-xs text-muted-foreground">
+          <Sparkles size={13} className="mt-0.5 shrink-0 text-primary" />
+          Completamos los campos marcados con los datos de la ficha. Revisalos: se guardan recién al apretar Guardar.
+        </p>
+      )}
+
       <div className="space-y-1">
-        <Label>Precio web (final, con IVA)</Label>
+        <Label className="flex items-center gap-2">
+          Precio web (final, con IVA)
+          {!form.webPrice && precioCrm > 0 && (
+            <Badge variant="secondary" className="font-normal">Automático</Badge>
+          )}
+        </Label>
         <Input
           type="number" step="0.01" min="0"
           value={form.webPrice}
@@ -1257,16 +1301,18 @@ function WebCatalogSection<F extends WebForm>({ form, setForm }: { form: F; setF
           {form.webPrice
             ? "Es el precio que ve el público en la web."
             : precioCrm > 0
-              ? `Vacío, la web muestra el precio de venta más IVA: ${ars(precioConIva)}.`
+              ? `La web muestra ${ars(precioConIva)} (precio de venta + IVA) y lo sigue si cambia. Escribí un precio solo para fijar otro.`
               : "Vacío y sin precio de venta, la web dice «Consultá el precio»."}
         </p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="space-y-1">
-          <Label className="text-xs">Línea{form.webPublished && " *"}</Label>
-          <Input value={form.webLine} onChange={(e) => set({ webLine: e.target.value })} placeholder="Ej: Keram X" />
-        </div>
+        <WebLineField
+          value={form.webLine}
+          onChange={(v) => set({ webLine: v })}
+          lines={lineas}
+          required={form.webPublished}
+        />
         <div className="space-y-1">
           <Label className="text-xs">Gama</Label>
           <Select value={form.webTier || undefined} onValueChange={(v) => set({ webTier: v })}>
@@ -1280,6 +1326,7 @@ function WebCatalogSection<F extends WebForm>({ form, setForm }: { form: F; setF
         <div className="space-y-1">
           <Label className="text-xs">Tecnología</Label>
           <Input value={form.technology} onChange={(e) => set({ technology: e.target.value })} placeholder="Ej: Nano Ceramic" />
+          <SuggestedHint source={suggested.technology} />
         </div>
       </div>
 
@@ -1287,6 +1334,7 @@ function WebCatalogSection<F extends WebForm>({ form, setForm }: { form: F; setF
         <div className="space-y-1">
           <Label className="text-xs">VLT %</Label>
           <Input type="number" min="0" max="100" step="1" value={form.vlt} onChange={(e) => set({ vlt: e.target.value })} />
+          <SuggestedHint source={suggested.vlt} />
         </div>
         <div className="space-y-1">
           <Label className="text-xs">UVR %</Label>
@@ -1313,11 +1361,110 @@ function WebCatalogSection<F extends WebForm>({ form, setForm }: { form: F; setF
         <div className="space-y-1">
           <Label className="text-xs">Garantía (años)</Label>
           <Input type="number" min="0" step="1" value={form.warrantyYears} onChange={(e) => set({ warrantyYears: e.target.value })} />
+          <SuggestedHint source={suggested.warrantyYears} />
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
         La ficha técnica es la que muestra la web. La descripción y la foto de la web siguen siendo las del sitio.
       </p>
+    </div>
+  );
+}
+
+/** Debajo del campo: de dónde salió el valor sugerido. Abajo, para no desalinear los campos. */
+function SuggestedHint({ source }: { source?: string }) {
+  if (!source) return null;
+  return <p className="text-[11px] leading-tight text-primary">de {source}</p>;
+}
+
+/** Líneas que ya usa algún producto. Null mientras carga o si falló (se escribe a mano). */
+function useWebLines(): string[] | null {
+  const [lines, setLines] = useState<string[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/products/web-lines")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { lines?: { name: string }[] } | null) => {
+        if (!cancelled && data?.lines) setLines(data.lines.map((l) => l.name));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  return lines;
+}
+
+const OTRA_LINEA = "__otra_linea__";
+
+/**
+ * Línea del catálogo web: se elige de las que ya existen, o se escribe una
+ * nueva. Si lo escrito es una línea existente con otra escritura («KeramX»),
+ * ofrece usar la existente: dos escrituras parten la línea en dos en la web.
+ */
+function WebLineField({
+  value, onChange, lines, required,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  lines: string[] | null;
+  required: boolean;
+}) {
+  const [typing, setTyping] = useState(false);
+  const enLista = !!lines && lines.includes(value);
+  const showInput = lines === null || lines.length === 0 || typing || (!!value && !enLista);
+  const parecida = lines ? similarExistingLine(value, lines) : null;
+  const label = <Label className="text-xs">Línea{required && " *"}</Label>;
+
+  if (!showInput) {
+    return (
+      <div className="space-y-1">
+        {label}
+        <Select
+          value={value || undefined}
+          onValueChange={(v) => {
+            if (v === OTRA_LINEA) { setTyping(true); onChange(""); } else onChange(v);
+          }}
+        >
+          <SelectTrigger><SelectValue placeholder="Seleccionar..." /></SelectTrigger>
+          <SelectContent>
+            {lines!.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}
+            <SelectItem value={OTRA_LINEA}>
+              <span className="flex items-center gap-1 text-primary"><Plus size={12} /> Línea nueva…</span>
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1">
+      {label}
+      <Input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Ej: Keram X"
+        autoFocus={typing}
+      />
+      {parecida ? (
+        <p className="text-xs text-amber-700 dark:text-amber-400">
+          Ya existe «{parecida}».{" "}
+          <button
+            type="button"
+            className="underline underline-offset-2 font-medium"
+            onClick={() => { onChange(parecida); setTyping(false); }}
+          >
+            Usar esa
+          </button>
+        </p>
+      ) : lines && lines.length > 0 ? (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground underline underline-offset-2"
+          onClick={() => { setTyping(false); onChange(""); }}
+        >
+          Elegir de la lista
+        </button>
+      ) : null}
     </div>
   );
 }
