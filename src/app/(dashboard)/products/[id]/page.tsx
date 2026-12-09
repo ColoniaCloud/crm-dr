@@ -1251,7 +1251,6 @@ function WebCatalogSection<F extends WebForm>({
         ? "Necesita la línea (ej. Klass, Keram X)."
         : null;
   const precioCrm = Number(form.price) || 0;
-  const precioConIva = Math.round(precioCrm * 1.21 * 100) / 100;
   const ars = (n: number) => n.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 2 });
 
   return (
@@ -1296,13 +1295,13 @@ function WebCatalogSection<F extends WebForm>({
           type="number" step="0.01" min="0"
           value={form.webPrice}
           onChange={(e) => set({ webPrice: e.target.value })}
-          placeholder={precioCrm > 0 ? `Vacío: ${ars(precioConIva)}` : "Vacío: precio de venta + IVA"}
+          placeholder={precioCrm > 0 ? `Vacío: ${ars(precioCrm)}` : "Vacío: precio de venta"}
         />
         <p className="text-xs text-muted-foreground">
           {form.webPrice
             ? "Es el precio que ve el público en la web."
             : precioCrm > 0
-              ? `La web muestra ${ars(precioConIva)} (precio de venta + IVA) y lo sigue si cambia. Escribí un precio solo para fijar otro.`
+              ? `La web muestra ${ars(precioCrm)} (el precio de venta) y lo sigue si cambia. Escribí un precio solo para fijar otro.`
               : "Vacío y sin precio de venta, la web dice «Consultá el precio»."}
         </p>
       </div>

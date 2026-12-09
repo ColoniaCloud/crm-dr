@@ -8,7 +8,7 @@
  * un campo que ya tiene algo.
  *
  * Lo que no se sugiere a propósito:
- * - El precio web: vacío ya significa «precio de venta + IVA, y lo sigue si
+ * - El precio web: vacío ya significa «precio de venta, y lo sigue si
  *   cambia». Escribirlo lo dejaría fijo.
  * - La línea, la gama, UVR, IR y espesor: la ficha general no tiene de dónde
  *   sacarlos.

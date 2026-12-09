@@ -659,7 +659,7 @@ model Product {
   // ── Catálogo de kristallfilm.com (ver src/lib/web-catalog.ts) ──
   // La web publica solo los productos de marca Kristall con webPublished.
   webPublished   Boolean  @default(false)
-  /// Precio final al público (con IVA) para la web. Null = `price` + 21 %.
+  /// Precio final al público (con IVA) para la web. Null = `price`, que ya lo incluye.
   webPrice       Decimal? @db.Decimal(10, 2)
   /// Línea comercial, ej. "Klass", "Keram X". Agrupa productos en la web.
   webLine        String?  @db.VarChar(100)

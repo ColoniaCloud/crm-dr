@@ -19,11 +19,10 @@ import { logoVersionsBySlug } from "@/lib/web-lines";
  * activar», notas del equipo). Los textos de la web siguen siendo editoriales.
  *
  * Precio: el «precio web» se publica tal cual, porque ya es el final al público.
- * Si está vacío se toma el precio del CRM, que es neto, más el 21 % de IVA. Un
- * precio en cero no se publica (la web dice «Consultá el precio»).
+ * Si está vacío se toma el precio de venta del CRM sin sumarle nada: el precio de
+ * lista ya incluye el IVA, igual que en las ventas (ver `/api/sales`). Un precio
+ * en cero no se publica (la web dice «Consultá el precio»).
  */
-
-export const IVA = 0.21;
 
 export const WEB_TIERS = ["standard", "premium"] as const;
 export const THICKNESS_UNITS = ["ply", "mil"] as const;
@@ -73,7 +72,7 @@ export function webPublishBlocker(p: { brand: string | null; sku: string | null;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function webFinalPrice(p: { price: Prisma.Decimal | number; webPrice: Prisma.Decimal | number | null }): number | null {
-  const final = p.webPrice != null ? Number(p.webPrice) : round2(Number(p.price) * (1 + IVA));
+  const final = p.webPrice != null ? Number(p.webPrice) : Number(p.price);
   return Number.isFinite(final) && final > 0 ? final : null;
 }
 
