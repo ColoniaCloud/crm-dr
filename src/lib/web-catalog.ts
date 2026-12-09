@@ -1,5 +1,7 @@
 import type { Prisma, Product } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { lineSlug } from "@/lib/web-line-logo";
+import { logoVersionsBySlug } from "@/lib/web-lines";
 
 /**
  * El catálogo que publica kristallfilm.com, armado desde los productos del CRM.
@@ -43,6 +45,17 @@ export interface WebCatalogItem {
   precio: { ars: number; medida: string | null } | null;
   disponible: boolean;
   actualizadoEl: string;
+}
+
+/**
+ * Una línea publicada. `logoVersion` no null = el CRM tiene su logo, en
+ * `GET /api/public/catalog/lineas/<slug>/logo?v=<logoVersion>`. Null = la web
+ * usa su archivo fijo (ver src/lib/web-line-logo.ts).
+ */
+export interface WebCatalogLine {
+  slug: string;
+  nombre: string;
+  logoVersion: string | null;
 }
 
 export function isKristallBrand(brand: string | null | undefined): boolean {
@@ -170,12 +183,20 @@ export function parseWebFields(body: Record<string, unknown>): { data: WebFieldD
   return { data: data as WebFieldData, error: null };
 }
 
-export async function getWebCatalog(): Promise<{ generadoEl: string; productos: WebCatalogItem[] }> {
-  const rows = await prisma.product.findMany({
-    where: { webPublished: true, sku: { not: null }, webLine: { not: null } },
-    orderBy: [{ category: "asc" }, { webLine: "asc" }, { vlt: "asc" }, { sku: "asc" }],
-  });
+export async function getWebCatalog(): Promise<{ generadoEl: string; productos: WebCatalogItem[]; lineas: WebCatalogLine[] }> {
+  const [rows, logos] = await Promise.all([
+    prisma.product.findMany({
+      where: { webPublished: true, sku: { not: null }, webLine: { not: null } },
+      orderBy: [{ category: "asc" }, { webLine: "asc" }, { vlt: "asc" }, { sku: "asc" }],
+    }),
+    logoVersionsBySlug(),
+  ]);
   const productos = rows.filter((p) => webPublishBlocker(p) === null).map(toItem);
+  const lineas = new Map<string, WebCatalogLine>();
+  for (const p of productos) {
+    const slug = lineSlug(p.linea);
+    if (slug && !lineas.has(slug)) lineas.set(slug, { slug, nombre: p.linea, logoVersion: logos.get(slug) ?? null });
+  }
   const ultimo = rows.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), new Date(0));
-  return { generadoEl: (rows.length ? ultimo : new Date()).toISOString(), productos };
+  return { generadoEl: (rows.length ? ultimo : new Date()).toISOString(), productos, lineas: [...lineas.values()] };
 }

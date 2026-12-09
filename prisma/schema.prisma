@@ -692,6 +692,26 @@ model Product {
   @@map("products")
 }
 
+/// Una línea del catálogo de kristallfilm.com, con su logo (ver src/lib/web-line-logo.ts).
+/// Los productos se vinculan por `Product.webLine`: misma línea = mismo slug.
+/// Una línea sin fila acá usa el logo fijo que kristall-web tenga en su código.
+model WebLine {
+  id            String    @id @default(cuid())
+  /// slugify(nombre), igual que kristall-web (lib/catalogo.ts). Único por código, no por índice:
+  /// un @unique nuevo frena el `db push` del deploy.
+  slug          String    @db.VarChar(120)
+  name          String    @db.VarChar(100)
+  /// "image/svg+xml" | "image/png"
+  logoMime      String?   @db.VarChar(40)
+  logo          Bytes?    @db.MediumBlob
+  logoUpdatedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([slug])
+  @@map("web_lines")
+}
+
 model ProductDiscount {
   id        String   @id @default(cuid())
   productId String

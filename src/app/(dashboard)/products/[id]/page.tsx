@@ -4,6 +4,7 @@ import { canSeeFactoryCost } from "@/lib/money-visibility";
 import { useState, useEffect, useRef, use } from "react";
 import { WarrantyRollCoverage } from "@/components/products/warranty-roll-coverage";
 import { ProductSkuQr } from "@/components/products/product-sku-qr";
+import { WebLineLogoField } from "@/components/products/web-line-logo-field";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -1329,6 +1330,8 @@ function WebCatalogSection<F extends WebForm>({
           <SuggestedHint source={suggested.technology} />
         </div>
       </div>
+
+      {form.webLine.trim() && <WebLineLogoField lineName={form.webLine} />}
 
       <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
         <div className="space-y-1">
