@@ -1,8 +1,8 @@
-import { prisma } from "@/lib/prisma";
+import { prisma, prismaReal } from "@/lib/prisma";
 import { modoActual } from "@/lib/demo-context";
 import { createLogger } from "@/lib/logger";
 import { getUsdRate } from "@/lib/exchange-rate";
-import { IVA_RATE, round2 } from "@/lib/pricing";
+import { round2 } from "@/lib/pricing";
 
 const log = createLogger("lib/usd-price-migration");
 
@@ -11,7 +11,8 @@ const log = createLogger("lib/usd-price-migration");
  * sola la primera vez que se leen productos después del deploy (el deploy del
  * VPS solo hace `db push`, no tiene un paso para scripts) y no vuelve a correr.
  *
- * Lista = pesos ÷ 1,21 ÷ dólar BNA, porque el precio viejo incluía el IVA. El
+ * Lista = pesos ÷ dólar BNA: el número que estaba cargado pasa a ser el precio
+ * sin IVA, aunque antes lo incluyera (decisión del negocio, 2026-12-09). El
  * precio web fijado a mano ya era final: solo se divide por el dólar y queda
  * como precio de venta manual. Los pesos originales no se borran: siguen en
  * `legacyPriceArs` / `legacyWebPriceArs`.
@@ -24,10 +25,52 @@ const done = new Set<string>();
 const running = new Map<string, Promise<void>>();
 
 export function listUsdFromLegacyArs(ars: number, rate: number): number {
-  return round2(ars / (1 + IVA_RATE) / rate);
+  return round2(ars / rate);
+}
+
+/**
+ * La primera versión que salió a producción (2026-12-09) dividía además por
+ * 1,21. Devuelve el precio corregido, o null si el que hay no salió de esa
+ * cuenta (alguien lo cambió a mano, o ya está bien) y no hay que tocarlo.
+ */
+export function fixedListUsd(listUsd: number, legacyArs: number, rates: number[]): number | null {
+  const rate = rates.find((r) => Math.abs(listUsd - round2(legacyArs / 1.21 / r)) < 0.005);
+  return rate ? listUsdFromLegacyArs(legacyArs, rate) : null;
+}
+
+const FIX_KEY = "migration.usd-prices-without-vat-discount";
+
+/** Corrige, una sola vez por base, lo que convirtió esa primera versión. */
+async function fixFirstConversion(): Promise<void> {
+  if (await prisma.setting.findUnique({ where: { key: FIX_KEY } })) return;
+  const rates = await prismaReal.usdRate.findMany({ orderBy: { createdAt: "asc" }, select: { sell: true, createdAt: true } });
+  const sells = rates.map((r) => Number(r.sell));
+  const products = await prisma.product.findMany({
+    where: { listPriceUsd: { gt: 0 }, legacyPriceArs: { gt: 0 } },
+    select: { id: true, listPriceUsd: true, legacyPriceArs: true },
+  });
+  // Los packs y descuentos no guardan los pesos originales: los convertidos se
+  // reconocen porque existen desde antes de la primera cotización guardada.
+  const before = { currency: "USD", createdAt: { lt: rates[0]?.createdAt ?? new Date(0) } };
+  await prisma.$transaction(async (tx) => {
+    // Primero la marca: si dos corren a la vez, la segunda choca acá y no repite.
+    await tx.setting.create({ data: { key: FIX_KEY, value: new Date().toISOString() } });
+    for (const p of products) {
+      const listPriceUsd = fixedListUsd(Number(p.listPriceUsd), Number(p.legacyPriceArs), sells);
+      if (listPriceUsd) await tx.product.updateMany({ where: { id: p.id, listPriceUsd: p.listPriceUsd }, data: { listPriceUsd } });
+    }
+    for (const t of await tx.priceTier.findMany({ where: before })) {
+      await tx.priceTier.update({ where: { id: t.id }, data: { price: round2(Number(t.price) * 1.21) } });
+    }
+    for (const d of await tx.productDiscount.findMany({ where: { ...before, type: "FIXED" } })) {
+      await tx.productDiscount.update({ where: { id: d.id }, data: { value: round2(Number(d.value) * 1.21) } });
+    }
+  });
 }
 
 async function convert(): Promise<void> {
+  // Antes de convertir: así solo alcanza a lo que convirtió la versión anterior.
+  await fixFirstConversion();
   const [products, tiers, discounts] = await Promise.all([
     prisma.product.findMany({
       where: { listPriceUsd: null, legacyPriceArs: { gt: 0 }, promoPriceUsd: null, webPriceUsd: null },

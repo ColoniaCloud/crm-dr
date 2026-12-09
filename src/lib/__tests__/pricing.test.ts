@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {}, prismaReal: {} }));
 
 import { chargePriceUsd, parsePriceFields, saleTax, usdToArs, webPrices, withPrices } from "../pricing";
-import { listUsdFromLegacyArs } from "../usd-price-migration";
+import { fixedListUsd, listUsdFromLegacyArs } from "../usd-price-migration";
 
 describe("lo que se cobra", () => {
   it("es el precio de lista, sin IVA", () => {
@@ -76,7 +76,12 @@ describe("parsePriceFields", () => {
 });
 
 describe("conversión de los precios viejos", () => {
-  it("pesos con IVA → dólares sin IVA", () => {
-    expect(listUsdFromLegacyArs(312000, 1650)).toBe(156.27);
+  it("el mismo número en pesos pasa a ser la lista sin IVA", () => {
+    expect(listUsdFromLegacyArs(312000, 1650)).toBe(189.09);
+  });
+  it("corrige lo que se convirtió descontando el IVA, y solo eso", () => {
+    expect(fixedListUsd(156.27, 312000, [1600, 1650])).toBe(189.09);
+    expect(fixedListUsd(189.09, 312000, [1600, 1650])).toBeNull(); // ya corregido
+    expect(fixedListUsd(160, 312000, [1600, 1650])).toBeNull(); // cambiado a mano
   });
 });
