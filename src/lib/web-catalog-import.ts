@@ -99,7 +99,6 @@ function toCreateInput(p: PlanillaProduct): Prisma.ProductCreateInput {
     brand: "Kristall",
     shade: p.vlt != null ? pad2(p.vlt) : null,
     sku: p.codigo.trim(),
-    price: 0,
     stock: 0,
     minStock: 0,
     active: false,

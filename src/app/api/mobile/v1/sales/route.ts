@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getRecentRates, getUsdRate } from "@/lib/exchange-rate";
+import { chargePriceUsd, round2, saleTax, usdToArs } from "@/lib/pricing";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import { requireMobileAuth } from "@/lib/mobile-auth";
 import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
 import { sendNotification, escapeHtml, logOperatorAction, notifyAdmins } from "@/lib/notifications";
@@ -114,22 +117,35 @@ export async function POST(request: Request) {
     // sin chistar. Se contrasta contra el precio real y se corta con un mensaje
     // que nombra el producto, para que el vendedor lo vuelva a agregar en vez
     // de cerrar la venta al precio viejo.
+    //
+    // El precio real es en dólares, así que se acepta cualquiera de las
+    // cotizaciones de las últimas 24 horas: que el dólar se mueva mientras el
+    // vendedor arma el carrito no puede tirarle la venta.
+    await ensureUsdPrices();
+    const rates = await getRecentRates();
+    const rate = (await getUsdRate())?.venta ?? null;
+    if (rate === null) {
+      throw new Error("No hay cotización del dólar para calcular los precios. Probá de nuevo en un minuto.");
+    }
     const productIds = [...new Set(items.map((i) => i.productId))];
     const catalogo = await prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, name: true, price: true },
+      select: { id: true, name: true, listPriceUsd: true, promoPriceUsd: true },
     });
-    const precioReal = new Map(catalogo.map((p) => [p.id, Number(p.price)]));
+    const precioReal = new Map(catalogo.map((p) => [p.id, chargePriceUsd(p)]));
 
     for (const item of items) {
       const esperado = precioReal.get(item.productId);
       if (esperado === undefined) {
         throw new Error("Uno de los productos del carrito ya no existe. Volvé a armarlo.");
       }
-      if (Math.round(esperado * 100) !== Math.round(item.unitPrice * 100)) {
-        const nombre = catalogo.find((p) => p.id === item.productId)?.name ?? "un producto";
+      const nombre = catalogo.find((p) => p.id === item.productId)?.name ?? "un producto";
+      if (esperado === null) {
+        throw new Error(`"${nombre}" no tiene precio cargado en el CRM.`);
+      }
+      if (!rates.some((r) => usdToArs(esperado, r) === Math.round(item.unitPrice))) {
         throw new Error(
-          `El precio de "${nombre}" cambió (ahora $${esperado.toLocaleString("es-AR")}). Volvé a agregarlo al carrito.`
+          `El precio de "${nombre}" cambió (ahora $${usdToArs(esperado, rate)!.toLocaleString("es-AR")}). Volvé a agregarlo al carrito.`
         );
       }
     }
@@ -156,13 +172,14 @@ export async function POST(request: Request) {
     );
     if (!resolved.ok) throw new Error(resolved.error);
     const { discount, tagDiscount, discountTagId, discountTagLabel } = resolved;
-    // Sin IVA encima, igual que /api/sales: el precio de lista ya lo incluye.
+    // Misma regla que /api/sales: lista sin IVA, 21% solo con factura.
     // money.ts del POS replica esta cuenta para cantarle el total al taller
     // antes de confirmar, asi que los dos lados tienen que decir lo mismo. Lo
     // que pide factura dispara el recordatorio a quien factura, abajo, apenas
     // la venta queda confirmada.
-    const tax = 0;
-    const total = subtotal - discount;
+    const tax = saleTax(subtotal - discount, requiresFactura);
+    const total = round2(subtotal - discount + tax);
+    const exchangeRate = rate;
 
     // Productos con garantía que se quedaron sin rollo al confirmar.
 
@@ -189,6 +206,7 @@ export async function POST(request: Request) {
           discountTagLabel,
           tax,
           total,
+          exchangeRate,
           notes,
           items: {
             // Por indice, no por productId: el carrito puede repetir el mismo

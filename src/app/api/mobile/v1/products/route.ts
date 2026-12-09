@@ -4,6 +4,9 @@ import { requireMobileAuth } from "@/lib/mobile-auth";
 import { getContactProductTags, type TagResumen } from "@/lib/discount-tags";
 import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
 import { createLogger } from "@/lib/logger";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { chargePriceUsd, positive, usdToArs } from "@/lib/pricing";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 
 const log = createLogger("api/mobile/v1/products");
 
@@ -11,16 +14,23 @@ const SELECT = {
   id: true,
   name: true,
   sku: true,
-  price: true,
+  listPriceUsd: true,
+  promoPriceUsd: true,
   stock: true,
   imageUrl: true,
   category: true,
 } as const;
 
-// Prisma's Decimal serializes to a string via JSON.stringify — coerce to a
-// plain number so the client (and the createSale zod schema) get a real number.
-function serializeProduct<T extends { price: unknown }>(product: T) {
-  return { ...product, price: Number(product.price) };
+type ConPrecio = { id: string; listPriceUsd: unknown; promoPriceUsd: unknown };
+
+/**
+ * El POS trabaja en pesos: `price` es el precio en dólares del producto (el
+ * promocional si hay, sin IVA) llevado a la cotización del día. Uno sin precio
+ * va en 0, como siempre; la venta lo rechaza (POST /sales).
+ */
+function serializeProduct<T extends ConPrecio>({ listPriceUsd, promoPriceUsd, ...product }: T, rate: number) {
+  const precios = { listPriceUsd: positive(Number(listPriceUsd)), promoPriceUsd: positive(Number(promoPriceUsd)) };
+  return { ...product, price: usdToArs(chargePriceUsd(precios), rate) ?? 0 };
 }
 
 /**
@@ -37,11 +47,12 @@ function serializeProduct<T extends { price: unknown }>(product: T) {
  * Sin `contactId` devuelve el catálogo pelado, que es lo que hacía siempre — la
  * búsqueda por SKU del escáner puede pasar antes de elegir el cliente.
  */
-async function conEtiquetas<T extends { id: string; price: unknown }>(
+async function conEtiquetas<T extends ConPrecio>(
   products: T[],
-  contactId: string | null
-): Promise<(T & { price: number; discountTag?: TagResumen | null })[]> {
-  const serialized = products.map(serializeProduct);
+  contactId: string | null,
+  rate: number
+): Promise<(ReturnType<typeof serializeProduct<T>> & { discountTag?: TagResumen | null })[]> {
+  const serialized = products.map((p) => serializeProduct(p, rate));
   if (!contactId || serialized.length === 0) return serialized;
 
   const tags = await getContactProductTags(
@@ -67,6 +78,14 @@ export async function GET(request: Request) {
     // El cliente de la venta en curso, si ya se eligió. Ver conEtiquetas().
     const contactId = searchParams.get("contactId")?.trim() || null;
 
+    await ensureUsdPrices();
+    const rate = (await getUsdRate())?.venta;
+    if (!rate) {
+      return withMobileCors(
+        NextResponse.json({ error: "No hay cotización del dólar para calcular los precios. Probá de nuevo en un minuto." }, { status: 503 })
+      );
+    }
+
     if (sku) {
       // `active` tambien aca: el listado filtra los dados de baja, pero el
       // lookup por SKU no lo hacia, y en la ruta el escaneo es la via
@@ -76,7 +95,7 @@ export async function GET(request: Request) {
         select: SELECT,
       });
       return withMobileCors(
-        NextResponse.json({ products: await conEtiquetas(product ? [product] : [], contactId) })
+        NextResponse.json({ products: await conEtiquetas(product ? [product] : [], contactId, rate) })
       );
     }
 
@@ -98,7 +117,7 @@ export async function GET(request: Request) {
       take: 50,
     });
 
-    return withMobileCors(NextResponse.json({ products: await conEtiquetas(products, contactId) }));
+    return withMobileCors(NextResponse.json({ products: await conEtiquetas(products, contactId, rate) }));
   } catch (error) {
     log.error({ err: error }, "Error searching products");
     return withMobileCors(NextResponse.json({ error: "Error al buscar productos" }, { status: 500 }));

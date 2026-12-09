@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server";
+import { getUsdRate } from "@/lib/exchange-rate";
 
+export const dynamic = "force-dynamic";
+
+/** Dólar oficial del BNA (venta): lo usa el CRM para mostrar los precios en pesos. */
 export async function GET() {
-  try {
-    const res = await fetch("https://dolarapi.com/v1/dolares/oficial", {
-      next: { revalidate: 3600 }, // cache 1 hora
-    });
-    if (!res.ok) throw new Error("upstream error");
-    const data = await res.json();
-    return NextResponse.json({ venta: data.venta as number });
-  } catch {
-    return NextResponse.json({ error: "No se pudo obtener la cotización" }, { status: 503 });
-  }
+  const rate = await getUsdRate();
+  if (!rate) return NextResponse.json({ error: "No se pudo obtener la cotización" }, { status: 503 });
+  return NextResponse.json(rate);
 }

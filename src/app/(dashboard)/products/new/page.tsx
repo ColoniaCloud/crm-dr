@@ -7,6 +7,7 @@ import { canSeeFactoryCost } from "@/lib/money-visibility";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { UsdPriceField, UsdRateNote } from "@/components/products/usd-price-field";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -71,7 +72,8 @@ const EMPTY_FORM = {
   shade: "",
   stock: "0",
   minStock: "0",
-  price: "",
+  listPriceUsd: "",
+  promoPriceUsd: "",
   cost: "",
   description: "",
   imageUrl: "",
@@ -185,7 +187,8 @@ export default function NewProductPage() {
           shade: form.shade || null,
           stock: parseInt(form.stock) || 0,
           minStock: parseInt(form.minStock) || 0,
-          price: parseFloat(form.price) || 0,
+          listPriceUsd: parseFloat(form.listPriceUsd) || 0,
+          promoPriceUsd: form.promoPriceUsd ? parseFloat(form.promoPriceUsd) : null,
           cost: form.cost ? parseFloat(form.cost) : null,
           description: form.description || null,
           imageUrl: form.imageUrl || null,
@@ -359,15 +362,35 @@ export default function NewProductPage() {
               </div>
             </div>
 
-            {/* Precio + Costo */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label>Precio de venta *</Label>
-                <Input type="number" step="0.01" min="0" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required />
+            {/* Precios (en dólares) + Costo */}
+            <div className="space-y-3 rounded-md border px-3 py-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <UsdPriceField
+                  id="listPriceUsd"
+                  label="Precio de lista * (sin IVA)"
+                  value={form.listPriceUsd}
+                  onChange={(v) => setForm({ ...form, listPriceUsd: v })}
+                  required
+                />
+                <UsdPriceField
+                  id="promoPriceUsd"
+                  label="Precio promocional (sin IVA)"
+                  value={form.promoPriceUsd}
+                  onChange={(v) => setForm({ ...form, promoPriceUsd: v })}
+                  placeholder="Opcional"
+                  help={
+                    Number(form.promoPriceUsd) > 0 && Number(form.promoPriceUsd) >= Number(form.listPriceUsd)
+                      ? <span className="text-destructive">Tiene que ser menor al precio de lista.</span>
+                      : "Si lo cargás, reemplaza al de lista en las ventas y en la web."
+                  }
+                />
               </div>
+              <UsdRateNote />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {canSeeFactoryCost(session?.user?.role) && (
                 <div className="space-y-1">
-                  <Label>Costo</Label>
+                  <Label>Costo (ARS)</Label>
                   <Input type="number" step="0.01" min="0" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} placeholder="Opcional" />
                 </div>
               )}
@@ -474,7 +497,7 @@ export default function NewProductPage() {
                     <SelectTrigger className="h-7 w-28 text-xs"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="PERCENTAGE">%</SelectItem>
-                      <SelectItem value="FIXED">$ Fijo</SelectItem>
+                      <SelectItem value="FIXED">USD Fijo</SelectItem>
                     </SelectContent>
                   </Select>
                   <Input

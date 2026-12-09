@@ -13,6 +13,9 @@ import type {
   AssistantPriceUpdateAction,
 } from "@/types/assistant";
 import { buildPricePreview } from "@/lib/price-import";
+import { activePromoUsd, formatArs, formatUsd, positive, withPrices } from "@/lib/pricing";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import { DEFAULT_CHAT_MODEL, type ChatModelId } from "@/lib/chat-models";
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -54,10 +57,10 @@ FILTROS DISPONIBLES PARA LEADS (solo cuando navegás a /leads):
 
 REGLAS PARA GESTIÓN DE DATOS:
 - Para crear contactos, necesitás MÍNIMO firstName y lastName.
-- Para agregar productos, necesitás nombre y precio.
+- Para agregar productos, necesitás nombre y precio de lista. Los precios de los productos van SIEMPRE en dólares (USD) y sin IVA: si el usuario da un monto en pesos, pedíselo en dólares.
 - Para modificar stock, necesitás el nombre/ID del producto y la cantidad de ajuste.
 - Cuando el usuario sube un CSV para importar contactos, analizá las columnas y confirmá antes de importar.
-- Cuando el usuario sube un CSV con precios y pide actualizarlos, usá update_prices_from_csv eligiendo la columna del SKU interno y la del precio de venta unitario. Si no está claro cuál es cada una, preguntá antes.
+- Cuando el usuario sube un CSV con precios y pide actualizarlos, usá update_prices_from_csv eligiendo la columna del SKU interno y la del precio de lista unitario en dólares sin IVA. Si el CSV está en pesos, avisá que tiene que estar en dólares. Si no está claro cuál es cada una, preguntá antes.
 - Para agendar visitas o llamadas, necesitás el contacto y la fecha/hora (convertí fechas relativas como "mañana a las 10" a formato ISO 8601 usando la fecha actual).
 - Para recordatorios y pendientes ("recordame...", "agendame una tarea...", "anotá que tengo que...") usá create_task. Convertí fechas relativas a fecha concreta; si no dijo hora, pasá solo el día (YYYY-MM-DD).
 - Para registrar un pago, necesitás la venta (por número o cliente), el monto y el método (CASH, TRANSFER, CHECK, CARD u OTHER).
@@ -244,13 +247,13 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "create_product",
-    description: "Crea un nuevo producto en el catálogo. Requiere nombre y precio mínimo.",
+    description: "Crea un nuevo producto en el catálogo. Requiere nombre y precio de lista en dólares, sin IVA.",
     input_schema: {
       type: "object",
       properties: {
         name: { type: "string" },
-        price: { type: "number" },
-        cost: { type: "number" },
+        price: { type: "number", description: "Precio de lista en dólares (USD), sin IVA." },
+        cost: { type: "number", description: "Costo landed en pesos (ARS)." },
         stock: { type: "number" },
         minStock: { type: "number" },
         category: { type: "string", enum: ["AUTOMOTIVE", "ARCHITECTURAL", "PPF", "OTROS"] },
@@ -280,12 +283,12 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "update_prices_from_csv",
-    description: "Actualiza el precio de venta de los productos a partir del CSV adjunto, cruzando por SKU. No aplica nada: arma una vista previa con los cambios y el usuario los confirma con un botón. Usalo cuando suben un CSV o lista de precios y piden actualizar precios.",
+    description: "Actualiza el precio de lista (en dólares, sin IVA) de los productos a partir del CSV adjunto, cruzando por SKU. No aplica nada: arma una vista previa con los cambios y el usuario los confirma con un botón. Usalo cuando suben un CSV o lista de precios y piden actualizar precios.",
     input_schema: {
       type: "object",
       properties: {
         sku_column: { type: "string", description: "Nombre exacto de la columna del CSV que tiene el SKU / código interno del producto (ej. \"Codigo Kristall\"), no el código de fábrica o proveedor." },
-        price_column: { type: "string", description: "Nombre exacto de la columna del CSV con el precio de venta unitario (ej. \"Unidad\" o \"Precio\"), no precios por cantidad ni costos." },
+        price_column: { type: "string", description: "Nombre exacto de la columna del CSV con el precio de lista unitario en dólares (ej. \"Unidad\" o \"Precio\"), no precios por cantidad ni costos." },
         message: { type: "string", description: "Mensaje breve al usuario." },
       },
       required: ["sku_column", "price_column", "message"],
@@ -899,7 +902,7 @@ export async function runAssistant(params: {
       }
 
       const preview = await buildPricePreview(csvRows, skuColumn, priceColumn);
-      const money = (n: number) => `$${n.toLocaleString("es-AR")}`;
+      const money = formatUsd;
 
       const notes: string[] = [];
       if (preview.unchanged > 0) notes.push(`${preview.unchanged} producto(s) ya tienen ese precio.`);
@@ -961,11 +964,13 @@ export async function runAssistant(params: {
         ];
       }
 
+      await ensureUsdPrices();
+      const rate = (await getUsdRate())?.venta ?? null;
       const products = await prisma.product.findMany({
         where,
         take: 30,
         orderBy: { name: "asc" },
-        select: { id: true, name: true, category: true, subcategory: true, brand: true, sku: true, price: true, stock: true, minStock: true },
+        select: { id: true, name: true, category: true, subcategory: true, brand: true, sku: true, listPriceUsd: true, promoPriceUsd: true, stock: true, minStock: true },
       });
 
       if (products.length === 0) {
@@ -975,13 +980,13 @@ export async function runAssistant(params: {
       const action: AssistantTableAction = {
         type: "table",
         title: `Productos (${products.length})`,
-        columns: ["Nombre", "Categoría", "Marca", "SKU", "Precio", "Stock", "Stock mín."],
+        columns: ["Nombre", "Categoría", "Marca", "SKU", "Lista (sin IVA)", "Promo", "En pesos", "Stock", "Stock mín."],
         rows: products.map((p) => ({
           Nombre: p.name,
           Categoría: p.subcategory || p.category || "-",
           Marca: p.brand || "-",
           SKU: p.sku || "-",
-          Precio: `$${Number(p.price).toLocaleString("es-AR")}`,
+          ...productPriceCells(p, rate),
           Stock: p.stock != null ? String(p.stock) : "0",
           "Stock mín.": p.minStock != null ? String(p.minStock) : "0",
         })),
@@ -1085,7 +1090,7 @@ export async function runAssistant(params: {
       const product = await prisma.product.create({
         data: {
           name: (input.name as string).trim(),
-          price: Number(input.price) || 0,
+          listPriceUsd: Number(input.price) > 0 ? Number(input.price) : 0,
           cost: input.cost != null ? Number(input.cost) : null,
           stock: input.stock != null ? Number(input.stock) : 0,
           minStock: input.minStock != null ? Number(input.minStock) : 0,
@@ -1109,7 +1114,7 @@ export async function runAssistant(params: {
 
       return {
         data: {
-          message: `${msg}\n\n✅ Producto **${product.name}** creado con precio $${Number(product.price).toLocaleString("es-AR")} y stock inicial ${product.stock ?? 0}.`,
+          message: `${msg}\n\n✅ Producto **${product.name}** creado con precio de lista ${formatUsd(Number(product.listPriceUsd ?? 0))} + IVA y stock inicial ${product.stock ?? 0}.`,
         },
         status: 200,
       };
@@ -1911,4 +1916,16 @@ export async function runAssistant(params: {
     const detail = err instanceof Error ? err.message : String(err);
     throw Object.assign(new Error(detail), { cause: err });
   }
+}
+
+/** Las columnas de precio de la tabla de productos: dólares sin IVA, y lo que se cobra hoy en pesos. */
+function productPriceCells(p: { listPriceUsd: unknown; promoPriceUsd: unknown }, rate: number | null) {
+  const prices = { listPriceUsd: positive(Number(p.listPriceUsd)), promoPriceUsd: positive(Number(p.promoPriceUsd)) };
+  const promo = activePromoUsd(prices);
+  const { price } = withPrices(prices, rate);
+  return {
+    "Lista (sin IVA)": prices.listPriceUsd !== null ? formatUsd(prices.listPriceUsd) : "-",
+    Promo: promo !== null ? formatUsd(promo) : "-",
+    "En pesos": price !== null ? formatArs(price) : "-",
+  };
 }

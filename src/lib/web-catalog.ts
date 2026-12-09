@@ -2,6 +2,9 @@ import type { Prisma, Product } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { lineSlug } from "@/lib/web-line-logo";
 import { logoVersionsBySlug } from "@/lib/web-lines";
+import { getUsdRate, type UsdRateInfo } from "@/lib/exchange-rate";
+import { round2, usdToArs, webPrices } from "@/lib/pricing";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 
 /**
  * El catálogo que publica kristallfilm.com, armado desde los productos del CRM.
@@ -18,10 +21,10 @@ import { logoVersionsBySlug } from "@/lib/web-lines";
  * No se publica la descripción del CRM: es texto interno («Cargar precio y
  * activar», notas del equipo). Los textos de la web siguen siendo editoriales.
  *
- * Precio: el «precio web» se publica tal cual, porque ya es el final al público.
- * Si está vacío se toma el precio de venta del CRM sin sumarle nada: el precio de
- * lista ya incluye el IVA, igual que en las ventas (ver `/api/sales`). Un precio
- * en cero no se publica (la web dice «Consultá el precio»).
+ * Precio: en dólares y final con IVA (el «precio de venta» de la ficha: lista +
+ * 21 %, o el que se cargó a mano). Con promoción, `usd` es el promocional y
+ * `usdAntes` el que va tachado. La web lo muestra en pesos con `cotizacion`.
+ * Sin precio no se publica (la web dice «Consultá el precio»). Ver pricing.ts.
  */
 
 export const WEB_TIERS = ["standard", "premium"] as const;
@@ -40,8 +43,12 @@ export interface WebCatalogItem {
   ir: number | null;
   garantiaAnios: number | null;
   espesor: { valor: number; unidad: "ply" | "mil" } | null;
-  /** Precio final en ARS, con IVA. Null = sin precio publicado. */
-  precio: { ars: number; medida: string | null } | null;
+  /**
+   * Precio final en dólares, con IVA. Null = sin precio publicado. `ars` es para
+   * versiones de la web anteriores a diciembre 2026; la actual hace la cuenta con
+   * `cotizacion`, que es donde vive el redondeo.
+   */
+  precio: { usd: number; usdAntes: number | null; ars: number | null; medida: string | null } | null;
   disponible: boolean;
   actualizadoEl: string;
 }
@@ -69,13 +76,6 @@ export function webPublishBlocker(p: { brand: string | null; sku: string | null;
   return null;
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
-export function webFinalPrice(p: { price: Prisma.Decimal | number; webPrice: Prisma.Decimal | number | null }): number | null {
-  const final = p.webPrice != null ? Number(p.webPrice) : Number(p.price);
-  return Number.isFinite(final) && final > 0 ? final : null;
-}
-
 const fmtMeters = (n: number) => new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 }).format(n);
 
 /** "30 m × 1,52 m", como figura en la lista de precios. */
@@ -86,8 +86,8 @@ function rollSize(p: { width: Prisma.Decimal | null; length: Prisma.Decimal | nu
   return `${fmtMeters(l)} m × ${fmtMeters(w)} m`;
 }
 
-function toItem(p: Product): WebCatalogItem {
-  const precio = webFinalPrice(p);
+function toItem(p: Product, rate: number | null): WebCatalogItem {
+  const precio = webPrices(p);
   const unit = p.thicknessUnit === "ply" || p.thicknessUnit === "mil" ? p.thicknessUnit : null;
   return {
     codigo: p.sku!.trim(),
@@ -101,14 +101,19 @@ function toItem(p: Product): WebCatalogItem {
     ir: p.ir,
     garantiaAnios: p.warrantyYears,
     espesor: p.thicknessValue != null && unit ? { valor: Number(p.thicknessValue), unidad: unit } : null,
-    precio: precio != null ? { ars: precio, medida: rollSize(p) } : null,
+    precio: precio && {
+      usd: precio.usd,
+      usdAntes: precio.antes,
+      ars: usdToArs(precio.usd, rate),
+      medida: rollSize(p),
+    },
     disponible: p.stock > 0,
     actualizadoEl: p.updatedAt.toISOString(),
   };
 }
 
 const WEB_FIELDS = [
-  "webPublished", "webPrice", "webLine", "webTier", "technology",
+  "webPublished", "webPriceAuto", "webPriceUsd", "webLine", "webTier", "technology",
   "vlt", "uvr", "ir", "thicknessValue", "thicknessUnit", "warrantyYears",
 ] as const;
 
@@ -142,10 +147,13 @@ export function parseWebFields(body: Record<string, unknown>): { data: WebFieldD
         case "webPublished":
           data[key] = Boolean(v);
           break;
-        case "webPrice": {
+        case "webPriceAuto":
+          data[key] = Boolean(v);
+          break;
+        case "webPriceUsd": {
           if (v === null || v === "") { data[key] = null; break; }
           const n = Number(v);
-          if (!Number.isFinite(n) || n <= 0) throw new Error("El precio web tiene que ser mayor a cero, o quedar vacío.");
+          if (!Number.isFinite(n) || n <= 0) throw new Error("El precio de venta tiene que ser mayor a cero, o quedar vacío.");
           data[key] = round2(n);
           break;
         }
@@ -182,20 +190,28 @@ export function parseWebFields(body: Record<string, unknown>): { data: WebFieldD
   return { data: data as WebFieldData, error: null };
 }
 
-export async function getWebCatalog(): Promise<{ generadoEl: string; productos: WebCatalogItem[]; lineas: WebCatalogLine[] }> {
-  const [rows, logos] = await Promise.all([
+/** `cotizacion`: el dólar BNA con que la web muestra los pesos. */
+export async function getWebCatalog(): Promise<{
+  generadoEl: string;
+  productos: WebCatalogItem[];
+  lineas: WebCatalogLine[];
+  cotizacion: UsdRateInfo | null;
+}> {
+  await ensureUsdPrices();
+  const [rows, logos, cotizacion] = await Promise.all([
     prisma.product.findMany({
       where: { webPublished: true, sku: { not: null }, webLine: { not: null } },
       orderBy: [{ category: "asc" }, { webLine: "asc" }, { vlt: "asc" }, { sku: "asc" }],
     }),
     logoVersionsBySlug(),
+    getUsdRate(),
   ]);
-  const productos = rows.filter((p) => webPublishBlocker(p) === null).map(toItem);
+  const productos = rows.filter((p) => webPublishBlocker(p) === null).map((p) => toItem(p, cotizacion?.venta ?? null));
   const lineas = new Map<string, WebCatalogLine>();
   for (const p of productos) {
     const slug = lineSlug(p.linea);
     if (slug && !lineas.has(slug)) lineas.set(slug, { slug, nombre: p.linea, logoVersion: logos.get(slug) ?? null });
   }
   const ultimo = rows.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), new Date(0));
-  return { generadoEl: (rows.length ? ultimo : new Date()).toISOString(), productos, lineas: [...lineas.values()] };
+  return { generadoEl: (rows.length ? ultimo : new Date()).toISOString(), productos, lineas: [...lineas.values()], cotizacion };
 }

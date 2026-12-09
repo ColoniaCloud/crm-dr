@@ -242,7 +242,7 @@ export function DebtSearchSelect({
 interface ProductOption {
   id: string;
   name: string;
-  price: string;
+  price: string | number | null;
   stock: number;
   category?: string;
 }
@@ -314,7 +314,7 @@ export function ProductSearchSelect({
           {filtered.map((p) => {
             const details = [
               showStock ? `Stock: ${p.stock}` : null,
-              showPrice && formatCurrency ? formatCurrency(p.price) : null,
+              showPrice && formatCurrency ? (p.price != null ? formatCurrency(p.price) : "Sin precio") : null,
             ]
               .filter(Boolean)
               .join(" - ");

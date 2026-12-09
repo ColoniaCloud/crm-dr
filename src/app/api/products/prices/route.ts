@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/api-auth";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
+import { formatUsd } from "@/lib/pricing";
 import { applyPriceChanges, type PriceChange } from "@/lib/price-import";
 
 const log = createLogger("api/products/prices");
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
         action: "UPDATE_PRODUCT",
         entityType: "PRODUCT",
         entityId: c.productId,
-        description: `Actualizó el precio de "${c.name}" (${c.sku}) de $${c.oldPrice.toLocaleString("es-AR")} a $${c.newPrice.toLocaleString("es-AR")} desde un CSV`,
+        description: `Actualizó el precio de lista de "${c.name}" (${c.sku}) de ${formatUsd(c.oldPrice)} a ${formatUsd(c.newPrice)} desde un CSV`,
         link: `/products/${c.productId}`,
       });
     }

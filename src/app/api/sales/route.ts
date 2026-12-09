@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { round2, saleTax } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
 import { sendNotification, escapeHtml, logOperatorAction, notifyAdmins } from "@/lib/notifications";
 import { notifyNewPurchase } from "@/lib/client-portal";
@@ -161,14 +163,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
     const { discount, tagDiscount, discountTagId, discountTagLabel } = resolved;
-    // Sin IVA encima: el precio de lista YA lo incluye, asi que sumarle un 21%
-    // a la venta que pedia factura lo cobraba dos veces. El total es el mismo
-    // lleve factura o no, y la factura se emite aparte por ese mismo total.
-    // `requiresFactura` se sigue guardando porque es lo que dispara el
-    // recordatorio a quien factura (src/lib/factura-notify.ts) al confirmarse
-    // la venta, y lo que decide el texto del remito.
-    const tax = 0;
-    const total = subtotal - discount;
+    // El precio de lista va SIN IVA (diciembre 2026): el 21% se suma acá, sobre
+    // la base neta de descuentos, y solo si la venta pide factura.
+    // `requiresFactura` además dispara el recordatorio a quien factura
+    // (src/lib/factura-notify.ts) al confirmarse la venta.
+    const tax = saleTax(subtotal - discount, requiresFactura);
+    const total = round2(subtotal - discount + tax);
+    // La venta queda en pesos; la cotización se guarda para poder explicarla.
+    const exchangeRate = (await getUsdRate())?.venta ?? null;
 
     if (type === "CONSIGNMENT") {
       const credit = await checkConsignmentCredit(contactId, total);
@@ -214,6 +216,7 @@ export async function POST(request: Request) {
           discountTagLabel,
           tax,
           total,
+          exchangeRate,
           notes,
           items: {
             // `resolved.lines` viene en el mismo orden que `items` — por indice y

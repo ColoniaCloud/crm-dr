@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 
 /**
- * Actualización de precios de venta desde un CSV, cruzando por SKU.
+ * Actualización del precio de lista (en dólares, sin IVA) desde un CSV,
+ * cruzando por SKU.
  *
  * Se hace en dos pasos: el asistente arma la vista previa con
  * `buildPricePreview()` y el botón de confirmar manda los cambios a
@@ -12,6 +14,9 @@ import { prisma } from "@/lib/prisma";
 
 /** Variación (en %) a partir de la cual la vista previa marca el cambio para revisar. */
 const BIG_CHANGE_PCT = 50;
+
+/** Por encima de esto, casi seguro el CSV trae pesos en vez de dólares. */
+const MAX_USD_RAZONABLE = 10_000;
 
 export type PriceChange = {
   productId: string;
@@ -82,9 +87,10 @@ export async function buildPricePreview(
     fromCsv.set(key, entry);
   }
 
+  await ensureUsdPrices();
   const products = await prisma.product.findMany({
     where: { sku: { not: null } },
-    select: { id: true, sku: true, name: true, price: true, active: true },
+    select: { id: true, sku: true, name: true, listPriceUsd: true, promoPriceUsd: true, active: true },
   });
   const bySku = new Map(products.map((p) => [p.sku!.trim().toUpperCase(), p]));
 
@@ -101,7 +107,7 @@ export async function buildPricePreview(
       continue;
     }
     const newPrice = [...prices][0];
-    const oldPrice = Number(product.price);
+    const oldPrice = Number(product.listPriceUsd ?? 0);
     if (oldPrice === newPrice) {
       preview.unchanged++;
       continue;
@@ -109,6 +115,9 @@ export async function buildPricePreview(
     const pct = oldPrice > 0 ? ((newPrice - oldPrice) / oldPrice) * 100 : null;
     const warnings: string[] = [];
     if (pct !== null && Math.abs(pct) >= BIG_CHANGE_PCT) warnings.push(`variación de ${Math.round(pct)}%`);
+    if (newPrice > MAX_USD_RAZONABLE) warnings.push("¿está en pesos? El precio de lista va en dólares");
+    const promo = Number(product.promoPriceUsd ?? 0);
+    if (promo > 0 && promo >= newPrice) warnings.push("el precio promocional queda sin efecto");
     if (!product.active) warnings.push("producto inactivo");
     preview.changes.push({
       productId: product.id,
@@ -132,8 +141,14 @@ export async function applyPriceChanges(changes: PriceChange[]): Promise<{ updat
     for (const change of changes) {
       // Solo si el precio sigue siendo el de la vista previa.
       const res = await tx.product.updateMany({
-        where: { id: change.productId, price: change.oldPrice },
-        data: { price: change.newPrice },
+        where: {
+          id: change.productId,
+          // Sin precio cargado puede estar en null o en 0.
+          ...(change.oldPrice > 0
+            ? { listPriceUsd: change.oldPrice }
+            : { OR: [{ listPriceUsd: null }, { listPriceUsd: 0 }] }),
+        },
+        data: { listPriceUsd: change.newPrice },
       });
       (res.count > 0 ? updated : skipped).push(change);
     }

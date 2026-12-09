@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { listUsdFromLegacyArs } from "@/lib/usd-price-migration";
 import bcrypt from "bcryptjs";
 import { addDays, addMonths, subDays, subMonths } from "date-fns";
 import { prisma } from "@/lib/prisma";
@@ -110,7 +111,7 @@ async function crearProductos() {
       update: {},
       create: {
         name: d.name, sku: d.sku, category: d.category, subcategory: d.subcategory, shade: d.shade,
-        brand: "KRISTALL", description: d.description, price: d.price, cost: d.cost,
+        brand: "KRISTALL", description: d.description, listPriceUsd: listUsdFromLegacyArs(d.price, 1650), cost: d.cost,
         stock: d.stock, minStock: d.minStock, width: d.width, length: d.length, active: true,
       },
     });

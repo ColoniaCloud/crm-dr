@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
+import { round2, saleTax } from "@/lib/pricing";
 import { Plus, Trash2, AlertTriangle, Send, ChevronRight, CreditCard, Tag, Pencil, PackageCheck, CheckCircle2, Save } from "@/components/icons";
 import { ContactSearchSelect, ProductSearchSelect } from "@/components/contact-search-select";
 import { buildInstallmentSchedule, PLAN_FREQUENCY_LABEL, type PlanFrequency } from "@/lib/account-calc";
@@ -47,7 +48,8 @@ interface Sale {
   remito: { signedAt: string | null } | null;
 }
 
-interface Product { id: string; name: string; price: string; stock: number; }
+/** `price`: pesos por unidad, sin IVA, al dólar del día (src/lib/pricing.ts). */
+interface Product { id: string; name: string; price: number | null; stock: number; }
 interface ContactDiscountTag { id: string; code: string; name: string; type: string; value: string; active: boolean; }
 /** Una etiqueta tal como la devuelven /api/discount-tags y product-tags (value numerico). */
 interface DiscountTagInfo {
@@ -195,7 +197,7 @@ function SalesPage() {
       ...f,
       items: f.items.map((item, idx) =>
         idx === 0 && item.productUnitId === preselectedUnitId
-          ? { ...item, unitPrice: parseFloat(p.price) }
+          ? { ...item, unitPrice: p.price ?? 0 }
           : item
       ),
     }));
@@ -311,9 +313,11 @@ function SalesPage() {
     const subtotal = form.items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const tagTotal = perLine.reduce((s, l) => s + l.tagDiscount, 0);
     const split = splitDiscount(tagTotal, form.discount, subtotal);
-    // Sin IVA encima, igual que el servidor: el precio de lista ya lo incluye.
-    return { subtotal, perLine, ...split, tax: 0, total: subtotal - split.discount };
-  }, [form.items, form.discount, lineTags]);
+    // Igual que el servidor: lista sin IVA, 21% aparte solo con factura.
+    const neto = subtotal - split.discount;
+    const tax = saleTax(neto, form.requiresFactura);
+    return { subtotal, perLine, ...split, tax, total: round2(neto + tax) };
+  }, [form.items, form.discount, form.requiresFactura, lineTags]);
 
   const visibleSales = useMemo(
     () =>
@@ -337,7 +341,7 @@ function SalesPage() {
     (items[idx] as Record<string, string | number>)[field] = value;
     if (field === "productId") {
       const p = products.find((p) => p.id === value);
-      if (p) items[idx].unitPrice = parseFloat(p.price);
+      if (p) items[idx].unitPrice = p.price ?? 0;
       // Changing the product means this row no longer represents the
       // specific rollo it was preloaded with.
       delete items[idx].productUnitId;
@@ -749,6 +753,9 @@ function SalesPage() {
                 {totals.manualDiscount > 0 && (
                   <p className="text-sm text-muted-foreground">Descuento a mano: −{formatCurrency(totals.manualDiscount)}</p>
                 )}
+                {totals.tax > 0 && (
+                  <p className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(totals.tax)}</p>
+                )}
                 <p className="text-lg font-bold">Total: {formatCurrency(totals.total)}</p>
                 {form.discount > 0 && totals.manualDiscount < form.discount && (
                   <p className="text-xs text-destructive">
@@ -771,8 +778,8 @@ function SalesPage() {
             <div className="flex items-center gap-2 rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {form.requiresFactura
-                ? "Los precios de lista ya incluyen el IVA (21%), así que el total no cambia. Al confirmar la venta le llega el aviso a quien factura."
-                : "Los precios expresados en la lista incluyen el IVA (21%)."}
+                ? "Se suma el IVA (21%) al total. Al confirmar la venta le llega el aviso a quien factura."
+                : "Precios de lista en pesos al dólar Banco Nación de hoy, sin IVA. Si pide factura se suma el 21%."}
             </div>
             {/* Qué pasa con la venta además de crearla. Todo se resuelve en el
                 mismo request (ver `action` en POST /api/sales). */}

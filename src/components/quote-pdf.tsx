@@ -22,6 +22,8 @@ export interface QuotePDFData {
   total: number | string;
   tax?: number | string;
   requiresFactura?: boolean;
+  /** Null o ausente = presupuesto de antes de los precios en dólares: el IVA iba adentro. */
+  exchangeRate?: number | string | null;
   notes?: string | null;
   items: Array<{
     product: { name: string; category?: string };
@@ -161,13 +163,17 @@ export async function generateQuotePDF(quote: QuotePDFData): Promise<jsPDF> {
   doc.text("TOTAL:", tX, currentY);
   doc.text(fmt(quote.total), W - margin, currentY, { align: "right" });
 
-  // El precio de lista ya incluye el IVA, lleve factura o no: el aviso va
-  // siempre. Antes salia solo cuando NO se pedia factura y decia lo contrario.
   currentY += 10;
   doc.setFont("helvetica", "italic");
   doc.setFontSize(9);
   doc.setTextColor(150, 100, 0);
-  doc.text("Los precios expresados en la lista incluyen el IVA (21%).", margin, currentY);
+  doc.text(
+    quote.exchangeRate == null
+      ? "Los precios expresados en la lista incluyen el IVA (21%)."
+      : "Los precios unitarios no incluyen IVA (21%).",
+    margin,
+    currentY
+  );
   doc.setTextColor(0, 0, 0);
 
   // Footer separator

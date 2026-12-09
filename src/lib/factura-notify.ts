@@ -11,12 +11,9 @@ const log = createLogger("lib/factura-notify");
 /**
  * El recordatorio de facturación.
  *
- * El CRM ya no le suma el 21% a la venta que pide factura: el precio de lista
- * ya lo incluye, así que sumárselo aparte lo cobraba dos veces. El total que se
- * registra y se cobra es el mismo lleve factura o no. Eso deja un cabo suelto
- * —alguien tiene que emitirla— que antes marcaba el número inflado en la
- * pantalla y ahora no marca nadie. Este mail es ese aviso: sale al confirmarse
- * la venta, con los datos que hacen falta para facturarla.
+ * La venta que pide factura lleva el 21% sumado a la lista (sin IVA), y alguien
+ * tiene que emitirla. Este mail es ese aviso: sale al confirmarse la venta, con
+ * los datos que hacen falta para facturarla.
  *
  * **Nunca tira.** La venta ya está confirmada y el stock ya se movió cuando se
  * llama a esto; un mail que no sale no puede deshacer nada de eso. Mismo
@@ -60,8 +57,9 @@ export function renderRecordatorioDeFactura(d: DatosFacturaPendiente): {
   html: string;
 } {
   const link = `${crmBaseUrl()}/sales/${d.saleId}`;
-  // El IVA que ya viene adentro del total, no uno que se sume: sobre un precio
-  // con IVA incluido la parte gravada es total / 1,21.
+  // El IVA que viene adentro del total. Vale para las dos reglas: las ventas de
+  // antes de diciembre 2026 lo tenían incluido en el precio y las de ahora lo
+  // suman aparte, y en los dos casos el total es base × 1,21.
   const iva = Math.round((d.total - d.total / 1.21) * 100) / 100;
   const fecha = d.fecha.toLocaleDateString("es-AR", {
     day: "numeric",

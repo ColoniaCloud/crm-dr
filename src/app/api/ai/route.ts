@@ -41,7 +41,7 @@ export async function POST(request: Request) {
           items: {
             include: {
               product: {
-                select: { name: true, category: true, price: true },
+                select: { name: true, category: true },
               },
             },
           },
@@ -128,7 +128,7 @@ export async function POST(request: Request) {
           name: product.name,
           category: product.category,
           brand: product.brand,
-          price: Number(product.price),
+          listPriceUsd: Number(product.listPriceUsd ?? 0),
           stock: product.stock,
           minStock: product.minStock,
           lowStock: product.stock <= product.minStock,

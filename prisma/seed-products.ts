@@ -14,17 +14,17 @@ async function main() {
 
   // Pack pricing: 1→300, 2→550, 3→750
   const packTiers = [
-    { tierType: "PACK", minQty: 1, price: 300 },
-    { tierType: "PACK", minQty: 2, price: 550 },
-    { tierType: "PACK", minQty: 3, price: 750 },
+    { tierType: "PACK", minQty: 1, price: 300, currency: "USD" },
+    { tierType: "PACK", minQty: 2, price: 550, currency: "USD" },
+    { tierType: "PACK", minQty: 3, price: 750, currency: "USD" },
   ];
 
   // Volume pricing: 10→220, 20→200, 30→190, 40+→180
   const volumeTiers = [
-    { tierType: "VOLUME", minQty: 10, price: 220 },
-    { tierType: "VOLUME", minQty: 20, price: 200 },
-    { tierType: "VOLUME", minQty: 30, price: 190 },
-    { tierType: "VOLUME", minQty: 40, price: 180 },
+    { tierType: "VOLUME", minQty: 10, price: 220, currency: "USD" },
+    { tierType: "VOLUME", minQty: 20, price: 200, currency: "USD" },
+    { tierType: "VOLUME", minQty: 30, price: 190, currency: "USD" },
+    { tierType: "VOLUME", minQty: 40, price: 180, currency: "USD" },
   ];
 
   const allTiers = [...packTiers, ...volumeTiers];
@@ -54,7 +54,7 @@ async function main() {
         category: "AUTOMOTIVE",
         subcategory: p.subcategory,
         shade: p.shade,
-        price: 300,
+        listPriceUsd: 300,
         cost: 150,
         stock: 0,
         minStock: 5,

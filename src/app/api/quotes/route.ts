@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { round2, saleTax } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
 import { logOperatorAction, notifyAdmins, escapeHtml } from "@/lib/notifications";
 import { z } from "zod";
@@ -101,13 +103,11 @@ export async function POST(request: Request) {
     );
 
     const subtotal = processedItems.reduce((sum: number, i: { total: number }) => sum + i.total, 0);
-    // Sin IVA encima, igual que las ventas: el precio de lista ya lo incluye, y
-    // el presupuesto tiene que prometer el mismo numero que despues se cobra.
-    // `requiresFactura` se sigue guardando porque viaja a la venta cuando el
-    // presupuesto se convierte, y es lo que dispara el recordatorio de
-    // facturacion (src/lib/factura-notify.ts).
-    const tax = 0;
-    const total = subtotal;
+    // Igual que las ventas: lista sin IVA y 21% aparte solo con factura. El
+    // presupuesto tiene que prometer el mismo numero que despues se cobra.
+    const tax = saleTax(subtotal, requiresFactura);
+    const total = round2(subtotal + tax);
+    const exchangeRate = (await getUsdRate())?.venta ?? null;
 
     const quote = await prisma.quote.create({
       data: {
@@ -117,6 +117,7 @@ export async function POST(request: Request) {
         discount: 0,
         tax,
         total,
+        exchangeRate,
         requiresFactura: requiresFactura || false,
         validUntil: validUntil ? new Date(validUntil) : null,
         notes,

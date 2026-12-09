@@ -636,44 +636,57 @@ model Call {
 }
 
 model Product {
-  id          String          @id @default(cuid())
-  name        String
-  description String?         @db.Text
-  category    ProductCategory
-  subcategory String? // PREMIUM | NANOCERAMIC | NANOCARBON | SAFETY | PPF (for AUTOMOTIVE)
-  brand       String?
-  width       Decimal?        @db.Decimal(10, 2)
-  length      Decimal?        @db.Decimal(10, 2)
-  shade       String? // e.g., "05", "20", "35" or manual for PPF
-  price       Decimal         @db.Decimal(10, 2)
-  cost        Decimal?        @db.Decimal(10, 2)
-  stock       Int             @default(0)
-  minStock    Int             @default(0)
-  sku         String?         @unique
-  factoryCode String?         @db.VarChar(191) // código del proveedor/fábrica, distinto del sku interno
-  imageUrl    String?         @db.LongText // base64 or URL
-  active      Boolean         @default(true)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id             String          @id @default(cuid())
+  name           String
+  description    String?         @db.Text
+  category       ProductCategory
+  subcategory    String? // PREMIUM | NANOCERAMIC | NANOCARBON | SAFETY | PPF (for AUTOMOTIVE)
+  brand          String?
+  width          Decimal?        @db.Decimal(10, 2)
+  length         Decimal?        @db.Decimal(10, 2)
+  shade          String? // e.g., "05", "20", "35" or manual for PPF
+  /// LEGADO: el precio en pesos con IVA de antes de diciembre 2026. Nadie lo lee
+  /// salvo la conversión a dólares (src/lib/usd-price-migration.ts); queda como
+  /// respaldo de lo que había. El precio vigente es `listPriceUsd`.
+  legacyPriceArs Decimal         @default(0) @map("price") @db.Decimal(10, 2)
+  /// Precio de lista en dólares, SIN IVA. Null = todavía sin convertir o sin precio.
+  listPriceUsd   Decimal?        @db.Decimal(10, 2)
+  /// Precio promocional en dólares, SIN IVA. Si está y es menor al de lista, es
+  /// el que se cobra en las ventas y el que muestra la web (ver src/lib/pricing.ts).
+  promoPriceUsd  Decimal?        @db.Decimal(10, 2)
+  /// Costo landed, en PESOS (lo calcula la recepción de órdenes de compra).
+  cost           Decimal?        @db.Decimal(10, 2)
+  stock          Int             @default(0)
+  minStock       Int             @default(0)
+  sku            String?         @unique
+  factoryCode    String?         @db.VarChar(191) // código del proveedor/fábrica, distinto del sku interno
+  imageUrl       String?         @db.LongText // base64 or URL
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   // ── Catálogo de kristallfilm.com (ver src/lib/web-catalog.ts) ──
   // La web publica solo los productos de marca Kristall con webPublished.
-  webPublished   Boolean  @default(false)
-  /// Precio final al público (con IVA) para la web. Null = `price`, que ya lo incluye.
-  webPrice       Decimal? @db.Decimal(10, 2)
+  webPublished      Boolean  @default(false)
+  /// Precio de venta de la web: true = precio de lista + IVA, calculado.
+  webPriceAuto      Boolean  @default(true)
+  /// Precio de venta en dólares CON IVA, cargado a mano. Solo cuenta con webPriceAuto en false.
+  webPriceUsd       Decimal? @db.Decimal(10, 2)
+  /// LEGADO: el precio web en pesos de antes de diciembre 2026 (ver legacyPriceArs).
+  legacyWebPriceArs Decimal? @map("webPrice") @db.Decimal(10, 2)
   /// Línea comercial, ej. "Klass", "Keram X". Agrupa productos en la web.
-  webLine        String?  @db.VarChar(100)
+  webLine           String?  @db.VarChar(100)
   /// "standard" | "premium"
-  webTier        String?  @db.VarChar(20)
+  webTier           String?  @db.VarChar(20)
   /// Tecnología tal como se muestra, ej. "Nano Ceramic", "Dyed + Sputtering".
-  technology     String?  @db.VarChar(100)
-  vlt            Int?
-  uvr            Int?
-  ir             Int?
-  thicknessValue Decimal? @db.Decimal(6, 2)
+  technology        String?  @db.VarChar(100)
+  vlt               Int?
+  uvr               Int?
+  ir                Int?
+  thicknessValue    Decimal? @db.Decimal(6, 2)
   /// "ply" | "mil"
-  thicknessUnit  String?  @db.VarChar(10)
-  warrantyYears  Int?
+  thicknessUnit     String?  @db.VarChar(10)
+  warrantyYears     Int?
 
   quoteItems         QuoteItem[]
   saleItems          SaleItem[]
@@ -712,12 +725,29 @@ model WebLine {
   @@map("web_lines")
 }
 
+/// Cotización del dólar oficial (BNA, venta). Una fila cada vez que cambia: la
+/// última es el respaldo si dolarapi no responde, y las de las últimas horas
+/// valen para los carritos del POS ya armados (src/lib/exchange-rate.ts).
+model UsdRate {
+  id        String   @id @default(cuid())
+  sell      Decimal  @db.Decimal(12, 4)
+  /// Fecha que informa la fuente.
+  quotedAt  DateTime
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("usd_rates")
+}
+
 model ProductDiscount {
   id        String   @id @default(cuid())
   productId String
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   type      String // FIXED | PERCENTAGE
+  /// Si es FIXED, en la moneda de `currency`.
   value     Decimal  @db.Decimal(10, 2)
+  /// "USD". Null = cargado en pesos, antes de la conversión a dólares.
+  currency  String?  @db.VarChar(3)
   label     String?
   createdAt DateTime @default(now())
 
@@ -731,6 +761,8 @@ model PriceTier {
   tierType  String // PACK | VOLUME
   minQty    Int
   price     Decimal  @db.Decimal(10, 2) // PACK: total pack price, VOLUME: per-unit price
+  /// "USD" (sin IVA). Null = cargado en pesos, antes de la conversión a dólares.
+  currency  String?  @db.VarChar(3)
   createdAt DateTime @default(now())
 
   @@map("price_tiers")
@@ -781,6 +813,9 @@ model Quote {
   tax               Decimal     @default(0) @db.Decimal(10, 2)
   total             Decimal     @db.Decimal(10, 2)
   requiresFactura   Boolean     @default(false)
+  /// Pesos por dólar (BNA) con que se armó. Null = presupuesto de antes de los
+  /// precios en dólares: sus precios incluían el IVA.
+  exchangeRate      Decimal?    @db.Decimal(10, 4)
   validUntil        DateTime?
   notes             String?     @db.Text
   convertedToSaleId String?
@@ -825,6 +860,8 @@ model Sale {
   // Hoy siempre ARS (auditado en agosto 2026: no existe ni una venta pactada en
   // otra moneda). La columna existe para no migrar el día que se venda a Uruguay.
   currency         Currency     @default(ARS)
+  /// Pesos por dólar (BNA) al momento de vender: los productos están en dólares
+  /// y la venta se registra en pesos. Null = venta anterior a diciembre 2026.
   exchangeRate     Decimal?     @db.Decimal(10, 4)
   notes            String?      @db.Text
   createdAt        DateTime     @default(now())
@@ -3266,28 +3303,28 @@ model TenderWatchConfig {
 
 /// Cada pasada de la búsqueda, programada o manual.
 model TenderRun {
-  id            String    @id @default(cuid())
+  id             String    @id @default(cuid())
   /// SCHEDULED | MANUAL
-  trigger       String    @db.VarChar(16)
+  trigger        String    @db.VarChar(16)
   /// RUNNING | DONE | FAILED
-  status        String    @db.VarChar(16)
-  jurisdictions Json
+  status         String    @db.VarChar(16)
+  jurisdictions  Json
   /// Procesos leídos de los portales, antes de cualquier filtro.
-  scanned       Int       @default(0)
+  scanned        Int       @default(0)
   /// Los que pasaron el filtro de palabras y se le mostraron a la IA (o ya estaban).
-  candidates    Int       @default(0)
-  created       Int       @default(0)
-  updated       Int       @default(0)
+  candidates     Int       @default(0)
+  created        Int       @default(0)
+  updated        Int       @default(0)
   /// Resultado por fuente: [{ code, ok, scanned, error? }]
-  sources       Json?
-  error         String?   @db.Text
-  startedById   String?
-  startedAt     DateTime  @default(now())
-  finishedAt    DateTime?
+  sources        Json?
+  error          String?   @db.Text
+  startedById    String?
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
   /// Búsqueda específica: solo estas palabras (null = las de siempre más las extra de la configuración).
-  terms         Json?
+  terms          Json?
   /// La pidió Tomás (el agente de licitaciones) desde una conversación: ahí avisa cuando termina.
-  agentId       String?
+  agentId        String?
   replyChannelId String?
 
   @@index([startedAt])

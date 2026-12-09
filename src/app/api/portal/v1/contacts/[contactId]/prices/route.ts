@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { chargePriceUsd, positive, usdToArs } from "@/lib/pricing";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import { requirePortalApiKey, requireNivel } from "@/lib/portal-api-auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { findClientContact } from "@/lib/client-portal";
@@ -53,6 +56,11 @@ export async function GET(
     const level = await requireNivel(contactId, request, ["RESELLER"]);
     if (!level.success) return level.response;
 
+    await ensureUsdPrices();
+    const rate = (await getUsdRate())?.venta ?? null;
+    if (rate === null) {
+      return NextResponse.json({ error: "No hay cotización del dólar. Probá de nuevo en un minuto." }, { status: 503 });
+    }
     const products = await prisma.product.findMany({
       where: { active: true },
       orderBy: [{ category: "asc" }, { name: "asc" }],
@@ -66,7 +74,8 @@ export async function GET(
         shade: true,
         width: true,
         length: true,
-        price: true,
+        listPriceUsd: true,
+        promoPriceUsd: true,
         imageUrl: true,
       },
     });
@@ -78,14 +87,16 @@ export async function GET(
 
     const items = products.map((product) => {
       const tag = tags[product.id] ?? null;
-      const precioLista = Number(product.price);
+      const precioLista = usdToArs(positive(product.listPriceUsd), rate) ?? 0;
+      // Con promoción, la etiqueta se aplica sobre el promocional: es lo que hace la venta.
+      const base = usdToArs(chargePriceUsd(product), rate) ?? 0;
       // La misma aritmética que la venta: el descuento se calcula sobre el total
       // de la línea, que acá es el precio de una unidad.
       const descuento =
-        tag && precioLista > 0
+        tag && base > 0
           ? tag.type === "FIXED"
-            ? Math.min(tag.value, precioLista)
-            : round2(precioLista * (tag.value / 100))
+            ? Math.min(tag.value, base)
+            : round2(base * (tag.value / 100))
           : 0;
 
       return {
@@ -99,11 +110,14 @@ export async function GET(
         width: product.width ? Number(product.width) : null,
         length: product.length ? Number(product.length) : null,
         imageUrl: product.imageUrl,
-        /** Precio de lista, IVA incluido. Igual para todos. */
+        /** Precio de lista en pesos (dólar BNA del día), sin IVA. Igual para todos. */
         precioLista,
         /** Lo que le sale a ESTE contacto. Igual al de lista si no lleva descuento. */
-        precioConDescuento: round2(precioLista - descuento),
-        descuento: round2(descuento),
+        precioConDescuento: round2(base - descuento),
+        /** Lista menos lo que paga: la promoción más la etiqueta. */
+        descuento: round2(precioLista - base + descuento),
+        /** El producto está en promoción (precio promocional del CRM). */
+        promocion: base < precioLista,
         /**
          * La etiqueta que le corresponde en este producto, o null si va a precio
          * de lista. `label` es el texto que ya se muestra en el CRM, para que las
@@ -123,8 +137,8 @@ export async function GET(
        * lista sin explicar por qué.
        */
       conDescuento: items.filter((i) => i.descuento > 0).length,
-      /** Para el pie: "los precios incluyen IVA". Ver el comentario en /api/sales. */
-      ivaIncluido: true,
+      /** Para el pie: desde diciembre 2026 la lista va sin IVA. Ver /api/sales. */
+      ivaIncluido: false,
     });
   } catch (error) {
     log.error({ err: error }, "Error fetching reseller prices");

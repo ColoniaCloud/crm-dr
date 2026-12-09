@@ -115,7 +115,7 @@ async function main() {
         shade: p.shade,
         brand: "KRISTALL",
         description: p.description,
-        price: 0,
+        listPriceUsd: 0,
         cost: 0,
         stock: 0,
         minStock: 0,

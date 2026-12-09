@@ -22,7 +22,7 @@ import {
   Search, Package, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown,
   Ban, Power, Settings2,
 } from "@/components/icons";
-import { useCurrency } from "@/contexts/currency-context";
+import { ProductPrice } from "@/components/products/product-price";
 import { ImportWebCatalog } from "@/components/products/import-web-catalog";
 
 // -- Constants ---------------------------------------------------------------
@@ -78,7 +78,9 @@ interface Product {
   shade: string | null;
   stock: number;
   minStock: number;
-  price: number;
+  price: number | null;
+  listPriceUsd: number | null;
+  promoPriceUsd: number | null;
   cost: number | null;
   description: string | null;
   imageUrl: string | null;
@@ -99,7 +101,6 @@ const btnLast = btnBase + " rounded-r-md";
 
 // -- Page --------------------------------------------------------------------
 export default function ProductsPage() {
-  const { format: formatCurrency } = useCurrency();
   const { data: session } = useSession();
   const router = useRouter();
   const isAdmin = session?.user?.role === "ADMIN" || session?.user?.role === "SUPERADMIN";
@@ -500,7 +501,7 @@ export default function ProductsPage() {
                       {product.shade && <span className="text-xs text-muted-foreground">{product.shade}%</span>}
                     </div>
                     <div className="flex items-center gap-3 text-xs">
-                      <span className="font-medium">{formatCurrency(product.price)}</span>
+                      <span className="font-medium"><ProductPrice product={product} /></span>
                       <span className={product.stock <= product.minStock ? "font-bold text-red-500" : "text-muted-foreground"}>
                         Stock: {product.stock}/{product.minStock}
                       </span>
@@ -576,7 +577,7 @@ export default function ProductsPage() {
                         </span>
                         <span className="text-muted-foreground text-xs ml-1">/ {product.minStock}</span>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap font-medium">{formatCurrency(product.price)}</TableCell>
+                      <TableCell className="whitespace-nowrap font-medium"><ProductPrice product={product} /></TableCell>
                       <TableCell>
                         <Badge className={`text-xs border-0 ${CATEGORY_COLORS[product.category] ?? "bg-zinc-100 text-zinc-700"}`}>
                           {CATEGORY_LABEL[product.category] ?? product.category}

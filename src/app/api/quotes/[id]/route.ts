@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { round2, saleTax } from "@/lib/pricing";
 import { requireRole } from "@/lib/api-auth";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
@@ -78,8 +79,15 @@ export async function PUT(
         (sum: number, item: { total: number }) => sum + item.total,
         0
       );
-      const tax = Number(quoteData.tax ?? 0);
-      const total = subtotal + tax;
+      // Los de la regla nueva (con cotización guardada) llevan el 21% solo con factura.
+      const guardado = await prisma.quote.findUnique({
+        where: { id },
+        select: { exchangeRate: true, requiresFactura: true },
+      });
+      const tax = guardado?.exchangeRate != null
+        ? saleTax(subtotal, quoteData.requiresFactura ?? guardado.requiresFactura)
+        : Number(quoteData.tax ?? 0);
+      const total = round2(subtotal + tax);
 
       // Delete existing items and recreate
       await prisma.quoteItem.deleteMany({ where: { quoteId: id } });
@@ -90,6 +98,7 @@ export async function PUT(
           ...quoteData,
           subtotal,
           discount: quoteData.discount ?? 0,
+          tax,
           total,
           items: {
             create: processedItems.map(
@@ -169,6 +178,7 @@ export async function POST(
       );
     }
 
+    const tax = quote.exchangeRate === null ? 0 : Number(quote.tax);
     const result = await prisma.$transaction(async (tx) => {
       // a. Create a Sale from the quote data
       const sale = await tx.sale.create({
@@ -178,12 +188,12 @@ export async function POST(
           requiresFactura: quote.requiresFactura,
           subtotal: quote.subtotal,
           discount: quote.discount,
-          // Ninguna venta lleva IVA sumado aparte, ni siquiera la que sale de
-          // un presupuesto viejo que si lo tenia cargado: si se copiara ese
-          // `tax`, la venta quedaria con un 21% encima de un precio que ya lo
-          // incluye. El total se rearma sin ese agregado.
-          tax: 0,
-          total: Number(quote.subtotal) - Number(quote.discount),
+          // Se cobra lo que el presupuesto prometio, con su IVA si pidio
+          // factura. Los de antes de los precios en dolares (sin cotizacion
+          // guardada) tenian el IVA adentro del precio: a esos no se les suma.
+          tax,
+          total: Number(quote.subtotal) - Number(quote.discount) + tax,
+          exchangeRate: quote.exchangeRate,
           notes: quote.notes,
           items: {
             // b. Create SaleItems from QuoteItems

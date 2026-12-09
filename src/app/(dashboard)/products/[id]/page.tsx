@@ -30,6 +30,8 @@ import {
   Pencil, DollarSign, Layers, Tag, BarChart3, Info, AlertTriangle, Globe,
 } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
+import { UsdPriceField, UsdRateNote } from "@/components/products/usd-price-field";
+import { activePromoUsd, chargePriceUsd, formatArs, formatUsd, positive, webPrices, withIva } from "@/lib/pricing";
 import { useCurrency } from "@/contexts/currency-context";
 import { similarExistingLine, suggestWebFields, type SuggestedField } from "@/lib/web-catalog-suggest";
 
@@ -59,7 +61,7 @@ const SUBCATEGORIES: Record<string, { value: string; label: string }[]> = {
 
 /** Campos del catálogo web, vacíos. Los valores son texto porque viven en inputs. */
 const EMPTY_WEB_FORM = {
-  webPublished: false, webPrice: "", webLine: "", webTier: "", technology: "",
+  webPublished: false, webPriceAuto: true, webPriceUsd: "", webLine: "", webTier: "", technology: "",
   vlt: "", uvr: "", ir: "", thicknessValue: "", thicknessUnit: "", warrantyYears: "",
 };
 
@@ -152,14 +154,18 @@ interface ProductDetail {
   length: string | number | null;
   stock: number;
   minStock: number;
-  price: number;
+  /** Pesos que se cobran hoy por unidad (sin IVA). Null sin precio o sin cotización. */
+  price: number | null;
+  listPriceUsd: number | null;
+  promoPriceUsd: number | null;
   cost: number | null;
   description: string | null;
   imageUrl: string | null;
   active: boolean;
   /** Catálogo de kristallfilm.com (src/lib/web-catalog.ts). */
   webPublished: boolean;
-  webPrice: string | number | null;
+  webPriceAuto: boolean;
+  webPriceUsd: string | number | null;
   webLine: string | null;
   webTier: string | null;
   technology: string | null;
@@ -194,7 +200,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
   const [editOpen, setEditOpen] = useState(false);
   const [form, setForm] = useState({
     name: "", category: "AUTOMOTIVE", subcategory: "", brand: "", sku: "", factoryCode: "", width: "", length: "",
-    shade: "", stock: "0", minStock: "0", price: "", cost: "", description: "", imageUrl: "",
+    shade: "", stock: "0", minStock: "0", listPriceUsd: "", promoPriceUsd: "", cost: "", description: "", imageUrl: "",
     warrantyEnabled: false, rollWarrantyMonths: "24", installWarrantyMonths: "12", maxInstallations: "15",
     ...EMPTY_WEB_FORM,
   });
@@ -252,7 +258,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       shade: data.shade ?? "",
       stock: String(data.stock),
       minStock: String(data.minStock),
-      price: String(data.price),
+      listPriceUsd: data.listPriceUsd != null ? String(data.listPriceUsd) : "",
+      promoPriceUsd: data.promoPriceUsd != null ? String(data.promoPriceUsd) : "",
       cost: data.cost != null ? String(data.cost) : "",
       description: data.description ?? "",
       imageUrl: data.imageUrl ?? "",
@@ -262,7 +269,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       // Sin config: el default de 15. Config con null: sin límite, campo vacío.
       maxInstallations: data.warrantyConfig ? String(data.warrantyConfig.maxInstallations ?? "") : "15",
       webPublished: data.webPublished,
-      webPrice: data.webPrice != null ? String(data.webPrice) : "",
+      webPriceAuto: data.webPriceAuto,
+      webPriceUsd: data.webPriceUsd != null ? String(data.webPriceUsd) : "",
       webLine: data.webLine ?? "",
       webTier: data.webTier ?? "",
       technology: suggestions.technology?.value ?? webNow.technology,
@@ -307,12 +315,14 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           shade: form.shade || null,
           stock: parseInt(form.stock) || 0,
           minStock: parseInt(form.minStock) || 0,
-          price: parseFloat(form.price) || 0,
+          listPriceUsd: parseFloat(form.listPriceUsd) || 0,
+          promoPriceUsd: form.promoPriceUsd ? parseFloat(form.promoPriceUsd) : null,
           cost: form.cost ? parseFloat(form.cost) : null,
           description: form.description || null,
           imageUrl: form.imageUrl || null,
           webPublished: form.webPublished,
-          webPrice: form.webPrice || null,
+          webPriceAuto: form.webPriceAuto,
+          webPriceUsd: form.webPriceUsd || null,
           webLine: form.webLine,
           webTier: form.webTier || null,
           technology: form.technology,
@@ -567,13 +577,21 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                   <CardContent className="flex flex-col items-center justify-center text-center py-6">
                     <div className="flex items-center gap-1.5 text-zinc-400 mb-2">
                       <DollarSign size={14} />
-                      <span className="text-xs">Precio de venta</span>
+                      <span className="text-xs">Precio de lista (sin IVA)</span>
                     </div>
-                    <p className="text-2xl font-bold text-white">{formatCurrency(product.price)}</p>
+                    <p className="text-2xl font-bold text-white">
+                      {product.listPriceUsd !== null ? formatUsd(product.listPriceUsd) : "Sin precio"}
+                    </p>
+                    {activePromoUsd(product) !== null && (
+                      <p className="mt-1 text-sm font-semibold text-amber-400">Promo {formatUsd(activePromoUsd(product)!)}</p>
+                    )}
+                    {product.price !== null && (
+                      <p className="mt-1 text-xs text-zinc-400">{formatArs(product.price)} al dólar BNA</p>
+                    )}
                   </CardContent>
                 </Card>
               </TooltipTrigger>
-              <TooltipContent>Precio de venta final</TooltipContent>
+              <TooltipContent>Dólares sin IVA. En pesos, lo que se cobra hoy por unidad sin factura.</TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -617,7 +635,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               </Tooltip>
             )}
 
-            {canSeeCost && product.cost != null && (
+            {canSeeCost && product.cost != null && product.price != null && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Card
@@ -655,18 +673,19 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           <CardContent>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {product.discounts.map((d, i) => {
+                const base = chargePriceUsd(product) ?? 0;
                 const discountedPrice = d.type === "PERCENTAGE"
-                  ? product.price * (1 - d.value / 100)
-                  : product.price - d.value;
+                  ? base * (1 - d.value / 100)
+                  : base - d.value;
                 return (
                   <div key={i} className="rounded-lg border p-4 flex items-center justify-between">
                     <div>
                       <p className="text-sm font-medium">{d.label || `Descuento ${i + 1}`}</p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        -{d.type === "PERCENTAGE" ? `${d.value}%` : formatCurrency(d.value)}
+                        -{d.type === "PERCENTAGE" ? `${d.value}%` : formatUsd(Number(d.value))}
                       </p>
                     </div>
-                    <p className="text-lg font-bold text-amber-600">{formatCurrency(discountedPrice)}</p>
+                    <p className="text-lg font-bold text-amber-600">{formatUsd(discountedPrice)}</p>
                   </div>
                 );
               })}
@@ -690,7 +709,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     {packTiers.map((t, i) => (
                       <div key={i} className="rounded-lg border p-3 flex items-center justify-between">
                         <span className="text-sm font-medium">{t.minQty} {t.minQty === 1 ? "rollo" : "rollos"}</span>
-                        <span className="text-lg font-bold text-blue-600">{formatCurrency(Number(t.price))}</span>
+                        <span className="text-lg font-bold text-blue-600">{formatUsd(Number(t.price))}</span>
                       </div>
                     ))}
                   </div>
@@ -705,7 +724,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     {volumeTiers.map((t, i) => (
                       <div key={i} className="rounded-lg border p-3 flex items-center justify-between">
                         <span className="text-sm font-medium">{t.minQty}+ unidades</span>
-                        <span className="text-lg font-bold text-green-600">{formatCurrency(Number(t.price))}/u</span>
+                        <span className="text-lg font-bold text-green-600">{formatUsd(Number(t.price))}/u</span>
                       </div>
                     ))}
                   </div>
@@ -1033,14 +1052,35 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label>Precio de venta *</Label>
-                <Input type="number" step="0.01" min="0" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required />
+            <div className="space-y-3 rounded-md border px-3 py-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <UsdPriceField
+                  id="listPriceUsd"
+                  label="Precio de lista * (sin IVA)"
+                  value={form.listPriceUsd}
+                  onChange={(v) => setForm({ ...form, listPriceUsd: v })}
+                  required
+                />
+                <UsdPriceField
+                  id="promoPriceUsd"
+                  label="Precio promocional (sin IVA)"
+                  value={form.promoPriceUsd}
+                  onChange={(v) => setForm({ ...form, promoPriceUsd: v })}
+                  placeholder="Opcional"
+                  help={
+                    Number(form.promoPriceUsd) > 0 && Number(form.promoPriceUsd) >= Number(form.listPriceUsd)
+                      ? <span className="text-destructive">Tiene que ser menor al precio de lista.</span>
+                      : "Si lo cargás, reemplaza al de lista en las ventas y en la web."
+                  }
+                />
               </div>
+              <UsdRateNote />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {canSeeCost && (
                 <div className="space-y-1">
-                  <Label>Costo landed</Label>
+                  <Label>Costo landed (ARS)</Label>
                   <Input type="number" step="0.01" min="0" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} placeholder="Opcional" />
                 </div>
               )}
@@ -1148,7 +1188,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     <SelectTrigger className="h-7 w-24 text-xs"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="PERCENTAGE">%</SelectItem>
-                      <SelectItem value="FIXED">$ Fijo</SelectItem>
+                      <SelectItem value="FIXED">USD Fijo</SelectItem>
                     </SelectContent>
                   </Select>
                   <Input
@@ -1186,7 +1226,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     className="h-7 w-20 text-xs"
                     placeholder="Cant."
                   />
-                  <span className="text-xs text-muted-foreground shrink-0">{tier.tierType === "PACK" ? "uds → $" : "uds+ → $/u"}</span>
+                  <span className="text-xs text-muted-foreground shrink-0">{tier.tierType === "PACK" ? "uds → USD" : "uds+ → USD/u"}</span>
                   <Input
                     type="number" step="0.01" min="0" value={tier.price}
                     onChange={(e) => updatePriceTier(idx, { price: parseFloat(e.target.value) || 0 })}
@@ -1216,10 +1256,10 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
 }
 
 // ── Catálogo de kristallfilm.com ───────────────────────────────────────────────
-type WebForm = typeof EMPTY_WEB_FORM & { brand: string; sku: string; price: string; category: string };
+type WebForm = typeof EMPTY_WEB_FORM & { brand: string; sku: string; listPriceUsd: string; promoPriceUsd: string; category: string };
 
 /**
- * «Publicar en la web», precio web y ficha técnica. Lo que se carga acá es lo
+ * «Publicar en la web», precio de venta y ficha técnica. Lo que se carga acá es lo
  * que muestra kristallfilm.com (y lo que leen Google y Meta), unos minutos
  * después de guardar. Ver src/lib/web-catalog.ts.
  */
@@ -1250,8 +1290,10 @@ function WebCatalogSection<F extends WebForm>({
       : !form.webLine.trim()
         ? "Necesita la línea (ej. Klass, Keram X)."
         : null;
-  const precioCrm = Number(form.price) || 0;
-  const ars = (n: number) => n.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 2 });
+  const lista = positive(form.listPriceUsd);
+  // Con el tilde puesto, el campo muestra la cuenta y no se puede tocar.
+  const ventaMostrada = form.webPriceAuto ? (lista !== null ? String(withIva(lista)) : "") : form.webPriceUsd;
+  const enLaWeb = webPrices(form);
 
   return (
     <div className="space-y-3 rounded-md border px-3 py-3">
@@ -1284,27 +1326,36 @@ function WebCatalogSection<F extends WebForm>({
         </p>
       )}
 
-      <div className="space-y-1">
-        <Label className="flex items-center gap-2">
-          Precio web (final, con IVA)
-          {!form.webPrice && precioCrm > 0 && (
-            <Badge variant="secondary" className="font-normal">Automático</Badge>
-          )}
-        </Label>
-        <Input
-          type="number" step="0.01" min="0"
-          value={form.webPrice}
-          onChange={(e) => set({ webPrice: e.target.value })}
-          placeholder={precioCrm > 0 ? `Vacío: ${ars(precioCrm)}` : "Vacío: precio de venta"}
-        />
-        <p className="text-xs text-muted-foreground">
-          {form.webPrice
-            ? "Es el precio que ve el público en la web."
-            : precioCrm > 0
-              ? `La web muestra ${ars(precioCrm)} (el precio de venta) y lo sigue si cambia. Escribí un precio solo para fijar otro.`
-              : "Vacío y sin precio de venta, la web dice «Consultá el precio»."}
-        </p>
-      </div>
+      <UsdPriceField
+        id="webPriceUsd"
+        label="Precio de venta (con IVA)"
+        value={ventaMostrada}
+        onChange={(v) => set({ webPriceUsd: v })}
+        disabled={form.webPriceAuto}
+        placeholder={form.webPriceAuto ? "Cargá el precio de lista" : "Vacío: «Consultá el precio»"}
+        action={
+          <label htmlFor="webPriceAuto" className="flex cursor-pointer items-center gap-1.5 text-xs">
+            <input
+              type="checkbox"
+              id="webPriceAuto"
+              className="h-4 w-4"
+              checked={form.webPriceAuto}
+              onChange={(e) =>
+                // Al destildar, el campo arranca con el valor que se estaba viendo.
+                set({ webPriceAuto: e.target.checked, ...(e.target.checked ? {} : { webPriceUsd: ventaMostrada }) })
+              }
+            />
+            Precio de lista + IVA
+          </label>
+        }
+        help={
+          !enLaWeb
+            ? "Sin precio de venta, la web dice «Consultá el precio»."
+            : enLaWeb.antes !== null
+              ? `En la web: ${formatUsd(enLaWeb.usd)} (promocional + IVA), con ${formatUsd(enLaWeb.antes)} tachado.`
+              : `En la web: ${formatUsd(enLaWeb.usd)}.`
+        }
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <WebLineField

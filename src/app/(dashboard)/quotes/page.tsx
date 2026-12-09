@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
+import { round2, saleTax } from "@/lib/pricing";
 import { Plus, FileText, Trash2, Download, Send, Mail, AlertTriangle, ChevronRight } from "@/components/icons";
 import { downloadQuotePDF, getQuotePDFBase64 } from "@/components/quote-pdf";
 import type { QuotePDFData } from "@/components/quote-pdf";
@@ -27,6 +28,7 @@ interface Quote {
   discount: string;
   tax: string;
   requiresFactura: boolean;
+  exchangeRate: string | null;
   status: string;
   sentAt: string | null;
   createdAt: string;
@@ -36,7 +38,8 @@ interface Quote {
 interface Product {
   id: string;
   name: string;
-  price: string;
+  /** Pesos por unidad, sin IVA, al dólar del día. */
+  price: number | null;
   stock: number;
   category: string;
 }
@@ -141,7 +144,7 @@ function QuotesPageInner() {
     (items[index] as Record<string, string | number>)[field] = value;
     if (field === "productId") {
       const product = products.find((p) => p.id === value);
-      if (product) items[index].unitPrice = parseFloat(product.price);
+      if (product) items[index].unitPrice = product.price ?? 0;
     }
     setForm({ ...form, items });
   }
@@ -155,11 +158,10 @@ function QuotesPageInner() {
 
   async function handleCreate(andSend = false) {
     setCreateError("");
-    // Sin IVA encima, igual que el servidor y que las ventas: el precio de
-    // lista ya lo incluye y el presupuesto promete el numero que se cobra.
+    // Igual que el servidor y que las ventas: lista sin IVA, 21% solo con factura.
     const sub = form.items.reduce((s, i) => s + computeItemTotal(i), 0);
-    const tax = 0;
-    const total = sub;
+    const tax = saleTax(sub, form.requiresFactura);
+    const total = round2(sub + tax);
     try {
       const res = await fetch("/api/quotes", {
         method: "POST",
@@ -243,6 +245,7 @@ function QuotesPageInner() {
       total: q.total,
       tax: q.tax,
       requiresFactura: q.requiresFactura,
+      exchangeRate: q.exchangeRate,
       items: q.items.map((i) => ({
         product: i.product,
         quantity: i.quantity,
@@ -255,6 +258,7 @@ function QuotesPageInner() {
   }
 
   const subtotal = form.items.reduce((s, i) => s + computeItemTotal(i), 0);
+  const iva = saleTax(subtotal, form.requiresFactura);
 
   return (
     <div className="space-y-6">
@@ -325,7 +329,13 @@ function QuotesPageInner() {
 
             <div className="flex gap-4 items-end flex-wrap">
               <div className="space-y-1">
-                <div className="text-lg font-bold">Total: {formatCurrency(subtotal)}</div>
+                {iva > 0 && (
+                  <>
+                    <div className="text-sm text-muted-foreground">Subtotal: {formatCurrency(subtotal)}</div>
+                    <div className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(iva)}</div>
+                  </>
+                )}
+                <div className="text-lg font-bold">Total: {formatCurrency(round2(subtotal + iva))}</div>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -340,8 +350,7 @@ function QuotesPageInner() {
             </div>
             <div className="flex items-center gap-2 rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              Los precios expresados en la lista incluyen el IVA (21%). Pedir factura no
-              cambia el total.
+              Precios de lista en pesos al dólar Banco Nación de hoy, sin IVA. Si pide factura se suma el 21%.
             </div>
 
             <div className="flex gap-2">
