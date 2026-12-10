@@ -413,10 +413,12 @@ export default function NewProductPage() {
                   <div className="space-y-1">
                     <Label className="text-xs">Meses garantía del rollo</Label>
                     <Input type="number" min="0" value={form.rollWarrantyMonths} onChange={(e) => setForm({ ...form, rollWarrantyMonths: e.target.value })} />
+                    <p className="text-xs text-muted-foreground">Garantía del rollo entero sin fraccionar, válida solo para el taller o distribuidor.</p>
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Meses garantía instalación</Label>
                     <Input type="number" min="0" value={form.installWarrantyMonths} onChange={(e) => setForm({ ...form, installWarrantyMonths: e.target.value })} />
+                    <p className="text-xs text-muted-foreground">Garantía correspondiente al cliente final.</p>
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Máx. instalaciones por rollo</Label>
