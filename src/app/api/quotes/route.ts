@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { logOperatorAction, notifyAdmins, escapeHtml } from "@/lib/notifications";
 import { z } from "zod";
 import { validateBody } from "@/lib/api-validation";
+import { calcQuote } from "@/lib/quote-calc";
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api/quotes");
 
@@ -23,6 +24,8 @@ const createQuoteSchema = z.object({
   validUntil: z.string().optional(),
   notes: z.string().optional(),
   requiresFactura: z.boolean().optional(),
+  /** false = no aplicarle a este presupuesto el escalafón del cliente. */
+  applyTier: z.boolean().default(true),
 });
 
 export async function GET() {
@@ -79,34 +82,15 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = validateBody(createQuoteSchema, body);
     if (!parsed.success) return parsed.response;
-    const { contactId, items, validUntil, notes, requiresFactura } = parsed.data;
+    const { contactId, items, validUntil, notes, requiresFactura, applyTier } = parsed.data;
 
-    // Calculate per-item totals accounting for per-item discounts
-    const processedItems = items.map(
-      (item: { productId: string; quantity: number; unitPrice: number; discount?: number; discountType?: string }) => {
-        const lineTotal = item.quantity * item.unitPrice;
-        let discountAmount = 0;
-        if (item.discount && item.discount > 0) {
-          discountAmount = item.discountType === "PERCENT"
-            ? lineTotal * (item.discount / 100)
-            : item.discount;
-        }
-        return {
-          productId: item.productId,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          discount: item.discount || 0,
-          discountType: item.discountType || "FIXED",
-          total: lineTotal - discountAmount,
-        };
-      }
-    );
-
-    const subtotal = processedItems.reduce((sum: number, i: { total: number }) => sum + i.total, 0);
+    // Descuentos a mano por ítem + el escalafón del cliente (src/lib/quote-calc.ts).
+    const { items: processedItems, subtotal, tagDiscount, discountTagLabel } =
+      await calcQuote(contactId, items, applyTier);
     // Igual que las ventas: lista sin IVA y 21% aparte solo con factura. El
     // presupuesto tiene que prometer el mismo numero que despues se cobra.
-    const tax = saleTax(subtotal, requiresFactura);
-    const total = round2(subtotal + tax);
+    const tax = saleTax(subtotal - tagDiscount, requiresFactura);
+    const total = round2(subtotal - tagDiscount + tax);
     const exchangeRate = (await getUsdRate())?.venta ?? null;
 
     const quote = await prisma.quote.create({
@@ -114,7 +98,9 @@ export async function POST(request: Request) {
         contactId,
         userId: session.user.id,
         subtotal,
-        discount: 0,
+        discount: tagDiscount,
+        tagDiscount,
+        discountTagLabel,
         tax,
         total,
         exchangeRate,
@@ -122,16 +108,7 @@ export async function POST(request: Request) {
         validUntil: validUntil ? new Date(validUntil) : null,
         notes,
         items: {
-          create: processedItems.map(
-            (item: { productId: string; quantity: number; unitPrice: number; discount: number; discountType: string; total: number }) => ({
-              productId: item.productId,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              discount: item.discount,
-              discountType: item.discountType,
-              total: item.total,
-            })
-          ),
+          create: processedItems,
         },
       },
       include: {

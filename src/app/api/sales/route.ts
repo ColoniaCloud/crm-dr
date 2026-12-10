@@ -154,6 +154,7 @@ export async function POST(request: Request) {
       items.map((item) => ({
         productId: item.productId,
         total: item.quantity * item.unitPrice,
+        unitPrice: item.unitPrice,
         discountTagId: item.discountTagId,
       })),
       manualDiscount,
@@ -340,7 +341,8 @@ export async function POST(request: Request) {
       entityId: result.id,
       description:
         `Registró una venta a "${contactName}" por $${result.total}` +
-        (action === "deliver" ? " (confirmada y entregada)" : action === "confirm" ? " (confirmada)" : ""),
+        (action === "deliver" ? " (confirmada y entregada)" : action === "confirm" ? " (confirmada)" : "") +
+        (resolved.overridden ? " — con el escalafón de descuento cambiado a mano" : ""),
       link: `/sales/${result.id}`,
     });
 

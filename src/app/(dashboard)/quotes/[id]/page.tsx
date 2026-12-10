@@ -19,6 +19,7 @@ interface QuoteDetail {
   status: string;
   subtotal: string;
   discount: string;
+  discountTagLabel: string | null;
   tax: string;
   total: string;
   requiresFactura: boolean;
@@ -34,12 +35,23 @@ interface QuoteDetail {
     total: string;
     discount: string;
     discountType: string;
+    tagDiscount: string;
+    discountTagLabel: string | null;
   }>;
 }
 
 const statusLabels: Record<string, string> = {
   DRAFT: "Borrador", SENT: "Enviado", ACCEPTED: "Aceptado", REJECTED: "Rechazado", CONVERTED: "Convertido",
 };
+
+/** El escalafón del cliente en un ítem: cuánto descontó, o por qué no. */
+function TierLine({ item, format }: { item: { tagDiscount: string; discountTagLabel: string | null }; format: (n: string) => string }) {
+  return (
+    <span className="block text-xs text-primary">
+      {item.discountTagLabel}{Number(item.tagDiscount) > 0 ? `: −${format(item.tagDiscount)}` : ""}
+    </span>
+  );
+}
 
 export default function QuoteDetailPage() {
   const { format: formatCurrency } = useCurrency();
@@ -94,6 +106,7 @@ export default function QuoteDetailPage() {
       contact: quote.contact,
       subtotal: quote.subtotal,
       discount: quote.discount,
+      discountTagLabel: quote.discountTagLabel,
       total: quote.total,
       tax: quote.tax,
       requiresFactura: quote.requiresFactura,
@@ -122,6 +135,7 @@ export default function QuoteDetailPage() {
         contact: quote.contact,
         subtotal: quote.subtotal,
         discount: quote.discount,
+        discountTagLabel: quote.discountTagLabel,
         total: quote.total,
         tax: quote.tax,
         requiresFactura: quote.requiresFactura,
@@ -235,6 +249,7 @@ export default function QuoteDetailPage() {
                       -{item.discountType === "PERCENT" ? `${item.discount}%` : formatCurrency(item.discount)}
                     </span>
                   )}
+                  {item.discountTagLabel && <TierLine item={item} format={formatCurrency} />}
                 </div>
               </li>
             ))}
@@ -260,7 +275,8 @@ export default function QuoteDetailPage() {
                   <TableCell>
                     {Number(item.discount) > 0
                       ? item.discountType === "PERCENT" ? `${item.discount}%` : formatCurrency(item.discount)
-                      : "-"}
+                      : item.discountTagLabel ? null : "-"}
+                    {item.discountTagLabel && <TierLine item={item} format={formatCurrency} />}
                   </TableCell>
                   <TableCell>{formatCurrency(item.total)}</TableCell>
                 </TableRow>
@@ -268,11 +284,16 @@ export default function QuoteDetailPage() {
             </TableBody>
           </Table>
           <div className="mt-4 text-right space-y-1">
+            {(Number(quote.discount) > 0 || (quote.requiresFactura && Number(quote.tax) > 0)) && (
+              <p className="text-sm text-muted-foreground">Subtotal: {formatCurrency(quote.subtotal)}</p>
+            )}
+            {Number(quote.discount) > 0 && (
+              <p className="text-sm font-medium text-primary">
+                {quote.discountTagLabel ?? "Descuento"}: −{formatCurrency(quote.discount)}
+              </p>
+            )}
             {quote.requiresFactura && Number(quote.tax) > 0 && (
-              <>
-                <p className="text-sm text-muted-foreground">Subtotal: {formatCurrency(quote.subtotal)}</p>
-                <p className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(quote.tax)}</p>
-              </>
+              <p className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(quote.tax)}</p>
             )}
             <p className="text-xl font-bold">Total: {formatCurrency(quote.total)}</p>
             <div className="flex items-center justify-end gap-2 mt-3 rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">

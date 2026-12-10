@@ -12,6 +12,8 @@
  * para mostrar.
  */
 
+import { activePromoUsd, positive, type ProductPrices } from "@/lib/pricing";
+
 export type DiscountTagType = "PERCENTAGE" | "FIXED";
 
 /** Los dos tipos válidos, en un solo lugar (los usan el schema zod y la UI). */
@@ -22,6 +24,10 @@ export interface DiscountTagLike {
   name: string;
   type: string;
   value: unknown; // Decimal de Prisma, string de la API o number
+  /** Con número es un escalafón de descuento; null/ausente, una etiqueta vieja. */
+  level?: number | null;
+  /** Texto ya resuelto (ver `tagOverPromo`). Si está, es el que se muestra. */
+  label?: string | null;
 }
 
 export function round2(n: number): number {
@@ -44,9 +50,42 @@ export function calcTagDiscount(tag: DiscountTagLike, subtotal: number): number 
 
 /** `"A — Mayorista (20%)"` / `"FIJO50 — Cuenta clave ($50.000)"`. */
 export function describeTag(tag: DiscountTagLike): string {
+  if (tag.label) return tag.label;
   const value = Number(tag.value);
+  if (tag.level != null) return `Escalafón ${tag.name} (${formatPct(value)})`;
   const detail = tag.type === "FIXED" ? `$${value.toLocaleString("es-AR")}` : `${value}%`;
   return `${tag.code} — ${tag.name} (${detail})`;
+}
+
+/** `15%`, `16,66%`. */
+export function formatPct(value: number): string {
+  return `${value.toLocaleString("es-AR", { maximumFractionDigits: 2 })}%`;
+}
+
+/**
+ * El escalafón **no se acumula** con el precio promocional: al cliente se le
+ * aplica lo que más le convenga. El porcentaje se calcula sobre el precio de
+ * lista, y si eso da menos que el promocional se descuenta solo la diferencia.
+ *
+ * Devuelve el mismo escalafón con el porcentaje que hay que descontarle al precio
+ * promocional para llegar a ese número — 0 si la promoción ya es mejor. Llamar
+ * solo cuando la línea se cobra al precio promocional. Una etiqueta vieja (sin
+ * `level`) sale igual que entró.
+ */
+export function tagOverPromo<T extends DiscountTagLike>(tag: T, prices: ProductPrices): T {
+  const promo = activePromoUsd(prices);
+  const list = positive(prices.listPriceUsd);
+  if (tag.level == null || tag.type === "FIXED" || promo === null || list === null) return tag;
+  const pct = Number(tag.value);
+  const value = round2(Math.max(0, 1 - ((1 - pct / 100) * list) / promo) * 100);
+  return {
+    ...tag,
+    value,
+    label:
+      value > 0
+        ? `Escalafón ${tag.name} (${formatPct(pct)} sobre el precio de lista)`
+        : `Escalafón ${tag.name} (${formatPct(pct)}): el precio promocional es mejor`,
+  };
 }
 
 /**
@@ -117,7 +156,8 @@ export function calcItemTagDiscount(linea: LineaConEtiqueta): DescuentoDeLinea {
   // Sin descuento efectivo no se guarda la etiqueta: una línea con
   // `discountTagLabel` y `tagDiscount: 0` haría que el desglose muestre una
   // etiqueta que no hizo nada, y quien lo lea va a buscar el error donde no está.
-  return { tagDiscount, label: tagDiscount > 0 ? describeTag(linea.tag) : null };
+  // La excepción es `tag.label`: dice que el precio promocional le ganó al escalafón.
+  return { tagDiscount, label: tagDiscount > 0 ? describeTag(linea.tag) : linea.tag.label ?? null };
 }
 
 /** El descuento de etiquetas de toda la venta: la suma de sus líneas. */
@@ -125,4 +165,10 @@ export function calcLinesTagDiscount(lineas: LineaConEtiqueta[]): number {
   return round2(
     lineas.reduce((suma, linea) => suma + calcItemTagDiscount(linea).tagDiscount, 0)
   );
+}
+
+/** Cómo se nombra el descuento de toda la venta: el escalafón si es uno solo. */
+export function resumenDescuentos(lineas: DescuentoDeLinea[]): string {
+  const textos = [...new Set(lineas.filter((l) => l.tagDiscount > 0 && l.label).map((l) => l.label!))];
+  return textos.length === 1 ? textos[0] : "Descuentos por ítem";
 }

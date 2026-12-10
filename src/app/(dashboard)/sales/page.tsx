@@ -15,11 +15,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
 import { round2, saleTax } from "@/lib/pricing";
-import { Plus, Trash2, AlertTriangle, Send, ChevronRight, CreditCard, Tag, Pencil, PackageCheck, CheckCircle2, Save } from "@/components/icons";
+import { Plus, Trash2, AlertTriangle, Send, ChevronRight, CreditCard, Tag, PackageCheck, CheckCircle2, Save } from "@/components/icons";
 import { ContactSearchSelect, ProductSearchSelect } from "@/components/contact-search-select";
 import { buildInstallmentSchedule, PLAN_FREQUENCY_LABEL, type PlanFrequency } from "@/lib/account-calc";
-import { calcItemTagDiscount, describeTag, splitDiscount } from "@/lib/discount-tag-calc";
-import { DiscountTagDialog, type TagEditable } from "@/components/sales/discount-tag-dialog";
+import { calcItemTagDiscount, describeTag, resumenDescuentos, splitDiscount, tagOverPromo } from "@/lib/discount-tag-calc";
 import {
   saleProgress, SALE_PROGRESS_LABEL, SALE_PROGRESS_BADGE_CLASS, SALE_PROGRESS_ORDER, type SaleProgress,
 } from "@/lib/sale-progress";
@@ -49,13 +48,14 @@ interface Sale {
 }
 
 /** `price`: pesos por unidad, sin IVA, al dólar del día (src/lib/pricing.ts). */
-interface Product { id: string; name: string; price: number | null; stock: number; }
+interface Product { id: string; name: string; price: number | null; listPriceUsd: number | null; promoPriceUsd: number | null; stock: number; }
 interface ContactDiscountTag { id: string; code: string; name: string; type: string; value: string; active: boolean; }
 /** Una etiqueta tal como la devuelven /api/discount-tags y product-tags (value numerico). */
 interface DiscountTagInfo {
   id: string; code: string; name: string; type: string; value: number; active?: boolean;
-  /** Cuanta gente usa esta etiqueta. Lo necesita el dialogo para avisar al editar. */
-  _count?: { contacts: number; contactProductDiscounts: number };
+  /** Con número es un escalafón; null, una etiqueta de antes de los escalafones. */
+  level: number | null;
+  label?: string | null;
 }
 interface Contact { id: string; firstName: string; lastName: string; company: string | null; cuit?: string | null; type: string; discountTag?: ContactDiscountTag | null; }
 
@@ -80,11 +80,6 @@ function SalesPage() {
   const preselectedUnitCode = searchParams.get("code") || "";
   const userRole = (session?.user?.role as string) || "OPERATOR";
   const isAdminUser = userRole === "ADMIN" || userRole === "SUPERADMIN";
-  // Crear y editar etiquetas de descuento es ADMIN+, igual que la API: el
-  // descuento se pacta mientras se vende, y mandar a quien vende a Configuracion
-  // para cargarlo le hace perder el carrito. Borrarlas sigue siendo SUPERADMIN,
-  // desde /settings, porque eso las saca de todos los contactos que las tenian.
-  const puedeEditarEtiquetas = isAdminUser;
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -126,16 +121,8 @@ function SalesPage() {
    */
   const [productTags, setProductTags] = useState<Record<string, DiscountTagInfo | null>>({});
   const [tagsLoading, setTagsLoading] = useState(false);
-  /** Todas las etiquetas activas, para el dropdown de cada linea. */
+  /** Los escalafones activos, para el dropdown de cada linea. */
   const [allTags, setAllTags] = useState<DiscountTagInfo[]>([]);
-  /**
-   * El dialogo de crear/editar etiqueta, y sobre que linea se abrio.
-   *
-   * `linea` sirve para dejar seleccionada la etiqueta recien creada en el item
-   * desde el que se la creo: crearla y despues tener que buscarla en el
-   * desplegable es la mitad del trabajo hecho.
-   */
-  const [tagDialog, setTagDialog] = useState<{ linea: number; tag: TagEditable | null } | null>(null);
   const [creating, setCreating] = useState(false);
   /**
    * La acción con la que se intentó crear la venta. La necesita el reintento
@@ -203,30 +190,13 @@ function SalesPage() {
     }));
   }, [products, preselectedProductId, preselectedUnitId]);
 
-  /**
-   * Las etiquetas pactadas del contacto, sin tocar el formulario.
-   *
-   * Distinta del efecto de abajo a proposito: aquel corre al CAMBIAR de contacto
-   * y ademas limpia los overrides, porque un override pensado para un cliente no
-   * vale para otro. Esta solo refresca los valores — se usa despues de editar una
-   * etiqueta, donde el contacto es el mismo y lo elegido sigue valiendo.
-   */
-  async function refreshProductTags(contactId: string) {
-    try {
-      const r = await fetch(`/api/clients/${contactId}/product-tags`);
-      if (r.ok) setProductTags((await r.json()).tags ?? {});
-    } catch {
-      /* se deja lo que habia: el servidor manda igual al crear la venta */
-    }
-  }
-
   async function fetchTags() {
     try {
       const res = await fetch("/api/discount-tags");
       const d = res.ok ? await res.json() : [];
       setAllTags(
         (Array.isArray(d) ? d : [])
-          .filter((t: DiscountTagInfo) => t.active !== false)
+          .filter((t: DiscountTagInfo) => t.active !== false && t.level !== null)
           .map((t: DiscountTagInfo) => ({ ...t, value: Number(t.value) }))
       );
     } catch {
@@ -288,11 +258,18 @@ function SalesPage() {
   const lineTags = useMemo(
     () =>
       form.items.map((item) => {
-        if (item.discountTagId === undefined) return productTags[item.productId] ?? null;
         if (item.discountTagId === null) return null;
-        return allTags.find((t) => t.id === item.discountTagId) ?? null;
+        const tag =
+          item.discountTagId === undefined
+            ? productTags[item.productId]
+            : allTags.find((t) => t.id === item.discountTagId);
+        if (!tag) return null;
+        // Al precio promocional el escalafón no se acumula (lo mismo que hace el
+        // servidor). Si el precio se retocó a mano, ya no es el promocional.
+        const product = products.find((x) => x.id === item.productId);
+        return product && product.price === item.unitPrice ? tagOverPromo(tag, product) : tag;
       }),
-    [form.items, productTags, allTags]
+    [form.items, productTags, allTags, products]
   );
 
   /**
@@ -318,6 +295,9 @@ function SalesPage() {
     const tax = saleTax(neto, form.requiresFactura);
     return { subtotal, perLine, ...split, tax, total: round2(neto + tax) };
   }, [form.items, form.discount, form.requiresFactura, lineTags]);
+
+  /** El escalafón que el cliente elegido tiene en su ficha. */
+  const tierDelCliente = Object.values(productTags).find((t) => t?.level != null) ?? null;
 
   const visibleSales = useMemo(
     () =>
@@ -623,6 +603,12 @@ function SalesPage() {
 
             <div>
               <Label>Productos</Label>
+              {tierDelCliente && (
+                <p className="mt-1 flex items-center gap-1 text-sm font-medium text-primary">
+                  <Tag className="h-3.5 w-3.5" />
+                  {describeTag(tierDelCliente)}: se aplica solo a cada producto.
+                </p>
+              )}
               {form.items.map((item, idx) => (
                 <div key={idx} className="mt-2">
                   {item.productUnitId && (
@@ -650,7 +636,7 @@ function SalesPage() {
                       olvidarlo (el cliente paga de mas) o aplicarlo donde no
                       corresponde (margen regalado) deja de ser posible por descuido.
                       Cambiarlo sigue estando permitido —es ADMIN+ quien llega a este
-                      formulario— y el servidor lo registra como override. */}
+                      formulario— y queda anotado en el registro de actividad. */}
                   <div className="mt-1 flex items-center gap-2 pl-1">
                     <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     <select
@@ -674,14 +660,21 @@ function SalesPage() {
                       }}
                     >
                       <option value="">Sin descuento</option>
-                      {allTags.map((t) => (
-                        <option key={t.id} value={t.id}>{describeTag(t)}</option>
-                      ))}
+                      {/* Un acuerdo viejo por producto puede no ser un escalafón. */}
+                      {[productTags[item.productId], ...allTags]
+                        .filter((t, i, todas) => t && todas.findIndex((x) => x?.id === t.id) === i)
+                        .map((t) => (
+                          <option key={t!.id} value={t!.id}>{describeTag(t!)}</option>
+                        ))}
                     </select>
                     {totals.perLine[idx]?.tagDiscount > 0 && (
                       <span className="text-xs font-medium text-primary">
                         −{formatCurrency(totals.perLine[idx].tagDiscount)}
                       </span>
+                    )}
+                    {/* Con promoción, el descuento no es el porcentaje pelado: se explica. */}
+                    {lineTags[idx]?.label && (
+                      <span className="text-xs text-muted-foreground">{lineTags[idx]!.label}</span>
                     )}
                     {item.discountTagId !== undefined && (
                       <span className="text-xs text-amber-600">
@@ -691,44 +684,6 @@ function SalesPage() {
                           : "sin descuento"}
                         )
                       </span>
-                    )}
-                    {/* ADMIN+ , igual que la API. Un OPERATOR no llega a este
-                        formulario: POST /api/sales ya es ADMIN+. */}
-                    {puedeEditarEtiquetas && (
-                      <>
-                        <Button
-                          type="button" variant="ghost" size="sm"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => setTagDialog({ linea: idx, tag: null })}
-                        >
-                          <Plus className="mr-1 h-3 w-3" />Crear descuento nuevo
-                        </Button>
-                        {/* Solo con una etiqueta efectivamente puesta en la linea:
-                            "editar este descuento" sin descuento no significa nada. */}
-                        {lineTags[idx] && (
-                          <Button
-                            type="button" variant="ghost" size="sm"
-                            className="h-7 px-2 text-xs"
-                            onClick={() => {
-                              const t = allTags.find((x) => x.id === lineTags[idx]!.id);
-                              setTagDialog({
-                                linea: idx,
-                                tag: {
-                                  id: lineTags[idx]!.id,
-                                  code: lineTags[idx]!.code,
-                                  name: lineTags[idx]!.name,
-                                  type: lineTags[idx]!.type,
-                                  value: Number(lineTags[idx]!.value),
-                                  usoContactos: t?._count?.contacts ?? 0,
-                                  usoAcuerdos: t?._count?.contactProductDiscounts ?? 0,
-                                },
-                              });
-                            }}
-                          >
-                            <Pencil className="mr-1 h-3 w-3" />Editar este descuento
-                          </Button>
-                        )}
-                      </>
                     )}
                   </div>
                 </div>
@@ -745,9 +700,7 @@ function SalesPage() {
                 {totals.tagDiscount > 0 && (
                   <p className="text-sm font-medium text-primary flex items-center gap-1">
                     <Tag className="h-3.5 w-3.5" />
-                    {/* Sin nombrar una etiqueta: la venta puede llevar varias, una
-                        por item. El detalle esta arriba, linea por linea. */}
-                    Descuentos por ítem: −{formatCurrency(totals.tagDiscount)}
+                    {resumenDescuentos(totals.perLine)}: −{formatCurrency(totals.tagDiscount)}
                   </p>
                 )}
                 {totals.manualDiscount > 0 && (
@@ -883,33 +836,6 @@ function SalesPage() {
           )}
         </CardContent>
       </Card>
-
-      <DiscountTagDialog
-        open={tagDialog !== null}
-        onOpenChange={(v) => !v && setTagDialog(null)}
-        tag={tagDialog?.tag ?? null}
-        onSaved={async (tagId) => {
-          const linea = tagDialog?.linea;
-          const creada = tagDialog?.tag === null;
-          // Las dos listas, porque una linea puede tomar su etiqueta de
-          // cualquiera: `allTags` alimenta el desplegable y los overrides;
-          // `productTags`, lo pactado. Refrescar solo una deja la vista previa
-          // mostrando el valor viejo en las lineas que vienen del acuerdo.
-          await Promise.all([
-            fetchTags(),
-            form.contactId ? refreshProductTags(form.contactId) : Promise.resolve(),
-          ]);
-          // Una etiqueta recien creada queda puesta en la linea desde la que se
-          // la creo. Editar una existente NO toca la seleccion: ya estaba puesta.
-          if (creada && linea !== undefined && tagId) {
-            setForm((f) => ({
-              ...f,
-              items: f.items.map((it, i) => (i === linea ? { ...it, discountTagId: tagId } : it)),
-            }));
-          }
-          setTagDialog(null);
-        }}
-      />
 
       <Dialog open={stockPrompt !== null} onOpenChange={(o) => !o && setStockPrompt(null)}>
         <DialogContent>

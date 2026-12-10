@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { round2, saleTax } from "@/lib/pricing";
 import { requireRole } from "@/lib/api-auth";
+import { calcQuote } from "@/lib/quote-calc";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
 const log = createLogger("api/quotes/[id]");
@@ -52,42 +53,24 @@ export async function PUT(
   try {
     const { id } = await params;
     const body = await request.json();
-    const { items, ...quoteData } = body;
+    // `applyTier` no es una columna, y los montos del escalafón los calcula el servidor.
+    const { items, applyTier, tagDiscount: _t, discountTagLabel: _l, ...quoteData } = body;
+    void _t;
+    void _l;
 
     if (items) {
-      const processedItems = items.map(
-        (item: { productId: string; quantity: number; unitPrice: number; discount?: number; discountType?: string }) => {
-          const lineTotal = item.quantity * item.unitPrice;
-          let discountAmount = 0;
-          if (item.discount && item.discount > 0) {
-            discountAmount = item.discountType === "PERCENT"
-              ? lineTotal * (item.discount / 100)
-              : item.discount;
-          }
-          return {
-            productId: item.productId,
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            discount: item.discount || 0,
-            discountType: item.discountType || "FIXED",
-            total: lineTotal - discountAmount,
-          };
-        }
-      );
-
-      const subtotal = processedItems.reduce(
-        (sum: number, item: { total: number }) => sum + item.total,
-        0
-      );
       // Los de la regla nueva (con cotización guardada) llevan el 21% solo con factura.
       const guardado = await prisma.quote.findUnique({
         where: { id },
-        select: { exchangeRate: true, requiresFactura: true },
+        select: { contactId: true, exchangeRate: true, requiresFactura: true },
       });
-      const tax = guardado?.exchangeRate != null
-        ? saleTax(subtotal, quoteData.requiresFactura ?? guardado.requiresFactura)
+      if (!guardado) return NextResponse.json({ error: "Quote not found" }, { status: 404 });
+      const { items: processedItems, subtotal, tagDiscount, discountTagLabel } =
+        await calcQuote(guardado.contactId, items, applyTier !== false);
+      const tax = guardado.exchangeRate != null
+        ? saleTax(subtotal - tagDiscount, quoteData.requiresFactura ?? guardado.requiresFactura)
         : Number(quoteData.tax ?? 0);
-      const total = round2(subtotal + tax);
+      const total = round2(subtotal - tagDiscount + tax);
 
       // Delete existing items and recreate
       await prisma.quoteItem.deleteMany({ where: { quoteId: id } });
@@ -97,20 +80,13 @@ export async function PUT(
         data: {
           ...quoteData,
           subtotal,
-          discount: quoteData.discount ?? 0,
+          discount: tagDiscount,
+          tagDiscount,
+          discountTagLabel,
           tax,
           total,
           items: {
-            create: processedItems.map(
-              (item: { productId: string; quantity: number; unitPrice: number; discount: number; discountType: string; total: number }) => ({
-                productId: item.productId,
-                quantity: item.quantity,
-                unitPrice: item.unitPrice,
-                discount: item.discount,
-                discountType: item.discountType,
-                total: item.total,
-              })
-            ),
+            create: processedItems,
           },
         },
         include: {
@@ -188,6 +164,8 @@ export async function POST(
           requiresFactura: quote.requiresFactura,
           subtotal: quote.subtotal,
           discount: quote.discount,
+          tagDiscount: quote.tagDiscount,
+          discountTagLabel: quote.discountTagLabel,
           // Se cobra lo que el presupuesto prometio, con su IVA si pidio
           // factura. Los de antes de los precios en dolares (sin cotizacion
           // guardada) tenian el IVA adentro del precio: a esos no se les suma.
@@ -202,6 +180,9 @@ export async function POST(
               quantity: item.quantity,
               unitPrice: item.unitPrice,
               total: item.total,
+              // El escalafón que se le prometió en el presupuesto, tal cual.
+              tagDiscount: item.tagDiscount,
+              discountTagLabel: item.discountTagLabel,
             })),
           },
         },

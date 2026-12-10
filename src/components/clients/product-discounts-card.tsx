@@ -170,6 +170,10 @@ export function ProductDiscountsCard({
 
   const acuerdos = estado?.acuerdos ?? [];
 
+  // Desde los escalafones (diciembre 2026) no se cargan acuerdos nuevos: la
+  // tarjeta solo aparece en los contactos que ya tienen alguno.
+  if (acuerdos.length === 0) return null;
+
   return (
     <Card>
       <CardHeader>

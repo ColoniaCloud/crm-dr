@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
 import { round2, saleTax } from "@/lib/pricing";
+import { calcItemTagDiscount, describeTag, resumenDescuentos, tagOverPromo } from "@/lib/discount-tag-calc";
 import { Plus, FileText, Trash2, Download, Send, Mail, AlertTriangle, ChevronRight } from "@/components/icons";
 import { downloadQuotePDF, getQuotePDFBase64 } from "@/components/quote-pdf";
 import type { QuotePDFData } from "@/components/quote-pdf";
@@ -26,6 +27,7 @@ interface Quote {
   total: string;
   subtotal: string;
   discount: string;
+  discountTagLabel: string | null;
   tax: string;
   requiresFactura: boolean;
   exchangeRate: string | null;
@@ -40,8 +42,14 @@ interface Product {
   name: string;
   /** Pesos por unidad, sin IVA, al dólar del día. */
   price: number | null;
+  listPriceUsd: number | null;
+  promoPriceUsd: number | null;
   stock: number;
   category: string;
+}
+
+interface ContactTag {
+  id: string; code: string; name: string; type: string; value: number; level: number | null; label?: string | null;
 }
 
 interface Contact {
@@ -83,7 +91,10 @@ function QuotesPageInner() {
     items: [{ productId: "", quantity: 1, unitPrice: 0, discount: 0, discountType: "FIXED" as "FIXED" | "PERCENT" }] as Array<{ productId: string; quantity: number; unitPrice: number; discount: number; discountType: "FIXED" | "PERCENT" }>,
     notes: "",
     requiresFactura: false,
+    applyTier: true,
   });
+  /** `productId → descuento` del contacto elegido, resuelto por el servidor. */
+  const [productTags, setProductTags] = useState<Record<string, ContactTag | null>>({});
   const [createError, setCreateError] = useState("");
   const [sending, setSending] = useState(false);
 
@@ -92,6 +103,17 @@ function QuotesPageInner() {
     fetchProducts();
     fetchContacts();
   }, []);
+
+  useEffect(() => {
+    setProductTags({});
+    if (!form.contactId) return;
+    let vigente = true;
+    fetch(`/api/clients/${form.contactId}/product-tags`)
+      .then((r) => (r.ok ? r.json() : { tags: {} }))
+      .then((d) => vigente && setProductTags(d.tags ?? {}))
+      .catch(() => {});
+    return () => { vigente = false; };
+  }, [form.contactId]);
 
   async function fetchQuotes() {
     try {
@@ -158,10 +180,6 @@ function QuotesPageInner() {
 
   async function handleCreate(andSend = false) {
     setCreateError("");
-    // Igual que el servidor y que las ventas: lista sin IVA, 21% solo con factura.
-    const sub = form.items.reduce((s, i) => s + computeItemTotal(i), 0);
-    const tax = saleTax(sub, form.requiresFactura);
-    const total = round2(sub + tax);
     try {
       const res = await fetch("/api/quotes", {
         method: "POST",
@@ -175,11 +193,9 @@ function QuotesPageInner() {
             discount: i.discount,
             discountType: i.discountType,
           })),
-          subtotal: sub,
-          tax,
-          total,
           notes: form.notes,
           requiresFactura: form.requiresFactura,
+          applyTier: form.applyTier,
         }),
       });
       if (!res.ok) {
@@ -195,11 +211,14 @@ function QuotesPageInner() {
             number: created.number,
             createdAt: created.createdAt,
             contact: created.contact,
-            subtotal: sub,
-            discount: 0,
-            total,
-            tax,
-            requiresFactura: form.requiresFactura,
+            // Los montos los calculó el servidor: son los que quedaron guardados.
+            subtotal: created.subtotal,
+            discount: created.discount,
+            discountTagLabel: created.discountTagLabel,
+            total: created.total,
+            tax: created.tax,
+            requiresFactura: created.requiresFactura,
+            exchangeRate: created.exchangeRate,
             notes: form.notes || null,
             items: created.items.map((it: { product: { name: string; category?: string }; quantity: number; unitPrice: string | number; total: string | number; discount: string | number; discountType: string }) => ({
               product: it.product,
@@ -228,7 +247,7 @@ function QuotesPageInner() {
       }
 
       setShowForm(false);
-      setForm({ contactId: "", items: [{ productId: "", quantity: 1, unitPrice: 0, discount: 0, discountType: "FIXED" }], notes: "", requiresFactura: false });
+      setForm({ contactId: "", items: [{ productId: "", quantity: 1, unitPrice: 0, discount: 0, discountType: "FIXED" }], notes: "", requiresFactura: false, applyTier: true });
       fetchQuotes();
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "Error al crear presupuesto");
@@ -242,6 +261,7 @@ function QuotesPageInner() {
       contact: q.contact,
       subtotal: q.subtotal,
       discount: q.discount,
+      discountTagLabel: q.discountTagLabel,
       total: q.total,
       tax: q.tax,
       requiresFactura: q.requiresFactura,
@@ -258,7 +278,18 @@ function QuotesPageInner() {
   }
 
   const subtotal = form.items.reduce((s, i) => s + computeItemTotal(i), 0);
-  const iva = saleTax(subtotal, form.requiresFactura);
+  // El mismo cálculo que hace el servidor al guardar (src/lib/quote-calc.ts).
+  const lineDiscounts = form.items.map((item) => {
+    const tag = form.applyTier ? productTags[item.productId] : null;
+    const product = products.find((p) => p.id === item.productId);
+    return calcItemTagDiscount({
+      total: computeItemTotal(item),
+      tag: tag && product && product.price === item.unitPrice ? tagOverPromo(tag, product) : tag ?? null,
+    });
+  });
+  const tierDiscount = round2(lineDiscounts.reduce((s, l) => s + l.tagDiscount, 0));
+  const clientTier = Object.values(productTags).find(Boolean) ?? null;
+  const iva = saleTax(subtotal - tierDiscount, form.requiresFactura);
 
   return (
     <div className="space-y-6">
@@ -325,17 +356,32 @@ function QuotesPageInner() {
               <Button variant="outline" size="sm" className="mt-2" onClick={addItem}><Plus className="h-4 w-4 mr-1" />Agregar Item</Button>
             </div>
 
+            {clientTier && (
+              <label className="flex items-center gap-2 text-sm font-medium text-primary">
+                <input
+                  type="checkbox"
+                  checked={form.applyTier}
+                  onChange={(e) => setForm({ ...form, applyTier: e.target.checked })}
+                  className="h-4 w-4"
+                />
+                Aplicar el descuento del cliente: {describeTag(clientTier)}
+              </label>
+            )}
+
             {createError && <div className="rounded-md bg-red-50 p-3 text-sm text-red-600">{createError}</div>}
 
             <div className="flex gap-4 items-end flex-wrap">
               <div className="space-y-1">
-                {iva > 0 && (
-                  <>
-                    <div className="text-sm text-muted-foreground">Subtotal: {formatCurrency(subtotal)}</div>
-                    <div className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(iva)}</div>
-                  </>
+                {(iva > 0 || tierDiscount > 0) && (
+                  <div className="text-sm text-muted-foreground">Subtotal: {formatCurrency(subtotal)}</div>
                 )}
-                <div className="text-lg font-bold">Total: {formatCurrency(round2(subtotal + iva))}</div>
+                {tierDiscount > 0 && (
+                  <div className="text-sm font-medium text-primary">
+                    {resumenDescuentos(lineDiscounts)}: −{formatCurrency(tierDiscount)}
+                  </div>
+                )}
+                {iva > 0 && <div className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(iva)}</div>}
+                <div className="text-lg font-bold">Total: {formatCurrency(round2(subtotal - tierDiscount + iva))}</div>
               </div>
             </div>
             <div className="flex items-center gap-2">

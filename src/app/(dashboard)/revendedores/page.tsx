@@ -203,7 +203,7 @@ export default function ResellersPage() {
                         </span>
                       ) : r.discountTag?.active ? (
                         <Badge variant="outline" className="text-xs">
-                          {r.discountTag.code} ·{" "}
+                          {r.discountTag.name} ·{" "}
                           {r.discountTag.type === "FIXED"
                             ? formatCurrency(Number(r.discountTag.value))
                             : `${Number(r.discountTag.value)}%`}
@@ -269,7 +269,7 @@ export default function ResellersPage() {
                         </span>
                       ) : r.discountTag?.active ? (
                         <Badge variant="outline">
-                          {r.discountTag.code} ·{" "}
+                          {r.discountTag.name} ·{" "}
                           {r.discountTag.type === "FIXED"
                             ? formatCurrency(Number(r.discountTag.value))
                             : `${Number(r.discountTag.value)}%`}

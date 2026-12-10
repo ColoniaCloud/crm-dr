@@ -93,7 +93,7 @@ interface ClientDetail {
   /** CLIENT o RESELLER: esta ficha sirve para los dos (ver revendedores/[id]). */
   type: string;
   creditTier: { id: string; code: string; name: string; limit: string } | null;
-  discountTag: { id: string; code: string; name: string; type: string; value: string; active: boolean } | null;
+  discountTag: { id: string; code: string; name: string; type: string; value: string; active: boolean; level: number | null; operatorCanAssign: boolean } | null;
   consignmentBalance: number;
   /** Si es un Cliente subcliente de un revendedor. */
   reseller: { id: string; firstName: string; lastName: string; company: string | null } | null;
@@ -602,20 +602,19 @@ export default function ClientDetailPage() {
           />
         )}
 
-        {/* Etiqueta de descuento (se aplica al crear cada venta) */}
+        {/* Escalafón de descuento (se aplica al crear cada venta o presupuesto) */}
         {client && (
           <DiscountTagCard
             clientId={clientId}
             discountTag={client.discountTag}
-            canEdit={isAdminUser}
+            isAdmin={isAdminUser}
             onChanged={fetchClient}
           />
         )}
 
-        {/* Descuentos pactados producto por producto. Va pegada a la de arriba
-            porque las dos son la misma decisión —a qué precio le vendemos— y
-            porque son EXCLUYENTES: con acuerdos cargados, la etiqueta general de
-            arriba no se aplica. La tarjeta lo dice explícitamente. */}
+        {/* Los acuerdos por producto, anteriores a los escalafones: solo aparece
+            si el contacto tiene alguno cargado. Si lo tiene, el escalafón no se
+            aplica (ver resolveLineTag) y la tarjeta lo dice. */}
         {client && (
           <ProductDiscountsCard
             clientId={clientId}

@@ -1,10 +1,12 @@
 import { prisma } from "@/lib/prisma";
+import { getRecentRates } from "@/lib/exchange-rate";
+import { activePromoUsd, positive, usdToArs, type ProductPrices } from "@/lib/pricing";
 import {
   calcItemTagDiscount,
   describeTag,
   round2,
   splitDiscount,
-  type DiscountTagLike,
+  tagOverPromo,
   type LineaConEtiqueta,
 } from "@/lib/discount-tag-calc";
 
@@ -36,12 +38,14 @@ import {
  * (contacto × producto × etiqueta). Ver `resolveLineTag` para la precedencia
  * completa, que tiene una regla que no es obvia y está documentada ahí.
  *
- * ─── Dónde NO se aplica ────────────────────────────────────────────────────
+ * ─── Desde diciembre 2026: escalafones ─────────────────────────────────────
  *
- * En los presupuestos, y por lo tanto tampoco al convertir un presupuesto en
- * venta. Un presupuesto ya lleva descuento por ítem cargado a mano y es un
- * precio que se le mostró al cliente: volver a descontarle la etiqueta encima
- * sería descontar dos veces y cambiar un número ya prometido.
+ * Una etiqueta con `level` es un **escalafón de descuento** (Bronce, Plata…):
+ * siempre porcentaje, lo define SUPERADMIN y se asigna en la ficha del cliente.
+ * Usa todo este motor tal cual, con dos diferencias: no se acumula con el precio
+ * promocional (`tagOverPromo`) y también se aplica en los presupuestos
+ * (src/lib/quote-calc.ts), donde queda escrito: convertir uno en venta copia ese
+ * descuento y no lo vuelve a calcular.
  */
 
 export { calcTagDiscount, describeTag, calcItemTagDiscount } from "@/lib/discount-tag-calc";
@@ -55,6 +59,10 @@ export interface TagResumen {
   name: string;
   type: string;
   value: number;
+  /** Con número es un escalafón. */
+  level: number | null;
+  /** Ver `tagOverPromo`. */
+  label?: string | null;
 }
 
 function resumir(tag: {
@@ -63,6 +71,7 @@ function resumir(tag: {
   name: string;
   type: string;
   value: unknown;
+  level: number | null;
 }): TagResumen {
   return {
     id: tag.id,
@@ -70,6 +79,7 @@ function resumir(tag: {
     name: tag.name,
     type: tag.type,
     value: Number(tag.value),
+    level: tag.level,
   };
 }
 
@@ -178,6 +188,8 @@ export interface SaleLineInput {
   productId: string;
   /** Total BRUTO de la línea: quantity × unitPrice. */
   total: number;
+  /** Pesos por unidad: con esto se sabe si la línea va al precio promocional. */
+  unitPrice: number;
   /**
    * Etiqueta elegida a mano para esta línea. `undefined` = no se eligió nada y
    * manda el acuerdo; `null` = se eligió explícitamente "Sin descuento".
@@ -202,6 +214,8 @@ export interface SaleDiscountBreakdown {
   /** Resumen para `Sale` — ver `resumirEtiquetas`. */
   discountTagId: string | null;
   discountTagLabel: string | null;
+  /** Alguien cambió a mano el descuento que correspondía en al menos una línea. */
+  overridden: boolean;
   /** Una entrada por línea, en el mismo orden que llegaron. */
   lines: ResolvedLineDiscount[];
 }
@@ -231,9 +245,11 @@ function resumirEtiquetas(
 
   if (distintas.size === 0) return { discountTagId: null, discountTagLabel: null };
   if (distintas.size === 1) {
+    // Con promociones en el medio el mismo escalafón tiene dos textos: va el corto.
+    const textos = conDescuento.map((l) => l.discountTagLabel ?? "");
     return {
       discountTagId: conDescuento[0].discountTagId,
-      discountTagLabel: conDescuento[0].discountTagLabel,
+      discountTagLabel: textos.sort((a, b) => a.length - b.length)[0] || null,
     };
   }
   return {
@@ -295,7 +311,10 @@ export async function resolveSaleDiscount(
     };
   }
 
+  const enPromo = await detectarPromos(lines);
+
   const resolved: ResolvedLineDiscount[] = [];
+  let overridden = false;
   for (const line of lines) {
     const override = line.discountTagId ? overrides.get(line.discountTagId) ?? null : null;
     const automatica = resolveLineTag(descuentos, line.productId, null);
@@ -316,7 +335,10 @@ export async function resolveSaleDiscount(
       };
     }
 
-    const tag = pisa ? override : automatica;
+    if (pisa) overridden = true;
+    const base = pisa ? override : automatica;
+    const promo = enPromo(line);
+    const tag = base && promo ? tagOverPromo(base, promo) : base;
     const { tagDiscount, label } = calcItemTagDiscount({ total: line.total, tag } as LineaConEtiqueta);
     resolved.push({
       discountTagId: tagDiscount > 0 ? tag?.id ?? null : null,
@@ -333,7 +355,41 @@ export async function resolveSaleDiscount(
     ok: true,
     ...split,
     ...resumirEtiquetas(resolved),
+    overridden,
     lines: resolved,
+  };
+}
+
+/**
+ * Qué líneas se están cobrando al precio promocional, y con qué precios. Se
+ * acepta cualquier cotización de las últimas 24 horas, igual que el chequeo de
+ * precios del POS. Un precio retocado a mano no es el promocional: ahí el
+ * escalafón se aplica sobre lo que se haya escrito.
+ */
+async function detectarPromos(
+  lines: SaleLineInput[]
+): Promise<(line: SaleLineInput) => ProductPrices | null> {
+  const productos = await prisma.product.findMany({
+    where: { id: { in: [...new Set(lines.map((l) => l.productId))] } },
+    select: { id: true, listPriceUsd: true, promoPriceUsd: true },
+  });
+  const promos = new Map(
+    productos
+      .map((p) => ({
+        id: p.id,
+        listPriceUsd: positive(p.listPriceUsd),
+        promoPriceUsd: positive(p.promoPriceUsd),
+      }))
+      .filter((p) => activePromoUsd(p) !== null)
+      .map((p) => [p.id, p])
+  );
+  if (promos.size === 0) return () => null;
+
+  const rates = await getRecentRates();
+  return (line) => {
+    const p = promos.get(line.productId);
+    if (!p) return null;
+    return rates.some((r) => usdToArs(p.promoPriceUsd, r) === Math.round(line.unitPrice)) ? p : null;
   };
 }
 

@@ -19,6 +19,8 @@ export interface QuotePDFData {
   };
   subtotal: number | string;
   discount: number | string;
+  /** "Escalafón Oro (15%)": de dónde sale `discount`. */
+  discountTagLabel?: string | null;
   total: number | string;
   tax?: number | string;
   requiresFactura?: boolean;
@@ -147,12 +149,22 @@ export async function generateQuotePDF(quote: QuotePDFData): Promise<jsPDF> {
   const tX = W - margin - 60;
   let currentY = finalY;
 
-  if (quote.requiresFactura && Number(quote.tax || 0) > 0) {
+  const conIva = quote.requiresFactura && Number(quote.tax || 0) > 0;
+  const conDescuento = Number(quote.discount) > 0;
+  if (conIva || conDescuento) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10);
     doc.text("Subtotal:", tX, currentY);
     doc.text(fmt(quote.subtotal), W - margin, currentY, { align: "right" });
     currentY += 6;
+  }
+  if (conDescuento) {
+    // Alineado a la derecha, antes del monto: el nombre puede ser largo.
+    doc.text(`${quote.discountTagLabel ?? "Descuento"}:`, W - margin - 28, currentY, { align: "right" });
+    doc.text(`-${fmt(quote.discount)}`, W - margin, currentY, { align: "right" });
+    currentY += 6;
+  }
+  if (conIva) {
     doc.text("IVA (21%):", tX, currentY);
     doc.text(fmt(quote.tax!), W - margin, currentY, { align: "right" });
     currentY += 6;

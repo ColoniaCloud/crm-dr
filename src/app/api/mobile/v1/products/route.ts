@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireMobileAuth } from "@/lib/mobile-auth";
 import { getContactProductTags, type TagResumen } from "@/lib/discount-tags";
+import { describeTag, tagOverPromo } from "@/lib/discount-tag-calc";
 import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
 import { createLogger } from "@/lib/logger";
 import { getUsdRate } from "@/lib/exchange-rate";
@@ -53,13 +54,26 @@ async function conEtiquetas<T extends ConPrecio>(
   rate: number
 ): Promise<(ReturnType<typeof serializeProduct<T>> & { discountTag?: TagResumen | null })[]> {
   const serialized = products.map((p) => serializeProduct(p, rate));
+  const precios = new Map(
+    products.map((p) => [
+      p.id,
+      { listPriceUsd: positive(Number(p.listPriceUsd)), promoPriceUsd: positive(Number(p.promoPriceUsd)) },
+    ])
+  );
   if (!contactId || serialized.length === 0) return serialized;
 
   const tags = await getContactProductTags(
     contactId,
     serialized.map((p) => p.id)
   );
-  return serialized.map((p) => ({ ...p, discountTag: tags[p.id] ?? null }));
+  return serialized.map((p) => {
+    const tag = tags[p.id];
+    if (!tag) return { ...p, discountTag: null };
+    // Con promoción, `value` ya es lo que hay que descontarle al precio
+    // promocional: el POS no tiene que saber que no se acumulan.
+    const final = tagOverPromo(tag, precios.get(p.id) ?? {});
+    return { ...p, discountTag: { ...final, label: describeTag(final) } };
+  });
 }
 
 export function OPTIONS() {

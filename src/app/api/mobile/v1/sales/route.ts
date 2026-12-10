@@ -12,6 +12,7 @@ import { confirmSale } from "@/lib/sales";
 import { avisarFacturaPendiente } from "@/lib/factura-notify";
 import { notifyNewPurchase } from "@/lib/client-portal";
 import { resolveSaleDiscount } from "@/lib/discount-tags";
+import { getOperatorDiscountMaxPct } from "@/lib/discount-settings";
 import { validateBody } from "@/lib/api-validation";
 import { serializeSaleDetail } from "@/lib/mobile-sale";
 import { computeSaleRemaining, sumCreditedReturns } from "@/lib/account-calc";
@@ -165,12 +166,25 @@ export async function POST(request: Request) {
       items.map((item) => ({
         productId: item.productId,
         total: item.quantity * item.unitPrice,
+        unitPrice: item.unitPrice,
         discountTagId: item.discountTagId,
       })),
       manualDiscount,
       { allowOverride: role === "ADMIN" || role === "SUPERADMIN" }
     );
     if (!resolved.ok) throw new Error(resolved.error);
+    // El descuento a mano de un OPERATOR tiene tope: sin él, la escala de
+    // descuentos se saltea tipeando el número en el POS.
+    if (role === "OPERATOR" && manualDiscount > 0) {
+      const maxPct = await getOperatorDiscountMaxPct();
+      const tope = round2(((subtotal - resolved.tagDiscount) * maxPct) / 100);
+      if (manualDiscount > tope) {
+        throw new Error(
+          `El descuento a mano no puede pasar del ${maxPct}% ($${tope.toLocaleString("es-AR")} en esta venta). ` +
+            "Para un descuento mayor, pedile a un administrador que registre la venta."
+        );
+      }
+    }
     const { discount, tagDiscount, discountTagId, discountTagLabel } = resolved;
     // Misma regla que /api/sales: lista sin IVA, 21% solo con factura.
     // money.ts del POS replica esta cuenta para cantarle el total al taller

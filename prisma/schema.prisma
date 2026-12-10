@@ -550,6 +550,12 @@ model DiscountTag {
   type      String   @default("PERCENTAGE") @db.VarChar(10) // PERCENTAGE | FIXED
   value     Decimal  @db.Decimal(12, 2)
   active    Boolean  @default(true)
+  /// Escalafón de descuento: el orden del nivel (1 = el de menor descuento).
+  /// Null = etiqueta de antes de los escalafones (diciembre 2026): ya no se puede
+  /// asignar, y queda solo para que las ventas viejas expliquen su descuento.
+  level     Int?
+  /// Si un OPERATOR puede asignar este escalafón. Los que no, solo ADMIN+.
+  operatorCanAssign Boolean @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -795,7 +801,11 @@ model QuoteItem {
   unitPrice    Decimal @db.Decimal(10, 2)
   discount     Decimal @default(0) @db.Decimal(10, 2)
   discountType String  @default("FIXED") @db.VarChar(10)
+  /// Neto del descuento a mano de la línea, pero SIN restar `tagDiscount`.
   total        Decimal @db.Decimal(10, 2)
+  /// Lo que descontó el escalafón del cliente en esta línea, y su texto.
+  tagDiscount      Decimal @default(0) @db.Decimal(10, 2)
+  discountTagLabel String?
 
   @@map("quote_items")
 }
@@ -810,6 +820,9 @@ model Quote {
   status            QuoteStatus @default(DRAFT)
   subtotal          Decimal     @db.Decimal(10, 2)
   discount          Decimal     @default(0) @db.Decimal(10, 2)
+  /// La parte de `discount` que puso el escalafón del cliente, y su texto.
+  tagDiscount       Decimal     @default(0) @db.Decimal(10, 2)
+  discountTagLabel  String?
   tax               Decimal     @default(0) @db.Decimal(10, 2)
   total             Decimal     @db.Decimal(10, 2)
   requiresFactura   Boolean     @default(false)

@@ -6,6 +6,8 @@ import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
 import { validateBody } from "@/lib/api-validation";
 import { logOperatorAction } from "@/lib/notifications";
 import { createLogger } from "@/lib/logger";
+import { describeTag } from "@/lib/discount-tag-calc";
+import { getOperatorDiscountMaxPct } from "@/lib/discount-settings";
 
 const log = createLogger("api/mobile/v1/clients");
 
@@ -49,7 +51,7 @@ const SELECT = {
   // mostrar "20% por etiqueta A" mientras se arma el carrito. Es informativa:
   // el descuento que vale es el que calcula el servidor al crear la venta
   // (resolveSaleDiscount), no el que el POS dibuje.
-  discountTag: { select: { id: true, code: true, name: true, type: true, value: true, active: true } },
+  discountTag: { select: { id: true, code: true, name: true, type: true, value: true, active: true, level: true } },
 } as const;
 
 /**
@@ -58,14 +60,22 @@ const SELECT = {
  * serializeSaleDetail), asi que se normaliza antes de salir. Una etiqueta
  * desactivada viaja como `null`: el POS no tiene que saber la regla.
  */
-type ClientRow = { discountTag: { value: unknown; active: boolean } | null };
+type ClientRow = {
+  discountTag: { code: string; name: string; type: string; value: unknown; active: boolean; level: number | null } | null;
+};
 
-function serializeClient<T extends ClientRow>(client: T) {
+/** `maxManualDiscountPct`: el tope del descuento a mano de quien vende. Null = sin tope (ADMIN+). */
+function serializeClient<T extends ClientRow>(client: T, maxManualDiscountPct: number | null) {
   const tag = client.discountTag;
   return {
     ...client,
-    discountTag: tag && tag.active ? { ...tag, value: Number(tag.value) } : null,
+    discountTag: tag && tag.active ? { ...tag, value: Number(tag.value), label: describeTag(tag) } : null,
+    maxManualDiscountPct,
   };
+}
+
+async function topeDescuento(role: string): Promise<number | null> {
+  return role === "OPERATOR" ? getOperatorDiscountMaxPct() : null;
 }
 
 export function OPTIONS() {
@@ -100,7 +110,8 @@ export async function GET(request: Request) {
       take: 20,
     });
 
-    return withMobileCors(NextResponse.json({ clients: clients.map(serializeClient) }));
+    const tope = await topeDescuento(gate.user.role);
+    return withMobileCors(NextResponse.json({ clients: clients.map((c) => serializeClient(c, tope)) }));
   } catch (error) {
     log.error({ err: error }, "Error searching clients");
     return withMobileCors(NextResponse.json({ error: "Error al buscar clientes" }, { status: 500 }));
@@ -117,6 +128,7 @@ export async function POST(request: Request) {
   const { email, force, ...rest } = validation.data;
 
   try {
+    const tope = await topeDescuento(gate.user.role);
     // El alta no chequeaba nada, así que en el mostrador del taller —con
     // apuro— el mismo contacto entraba dos veces sin ninguna fricción. Se
     // busca entre los mismos tipos que el vendedor puede elegir, para que no
@@ -142,7 +154,7 @@ export async function POST(request: Request) {
                 duplicates.length === 1
                   ? "Ya existe un contacto que coincide. Revisá si es el mismo."
                   : `Ya existen ${duplicates.length} contactos que coinciden. Revisá si alguno es el mismo.`,
-              duplicates: duplicates.map(serializeClient),
+              duplicates: duplicates.map((c) => serializeClient(c, tope)),
             },
             { status: 409 }
           )
@@ -169,7 +181,7 @@ export async function POST(request: Request) {
       link: "/clients",
     });
 
-    return withMobileCors(NextResponse.json({ client: serializeClient(client) }, { status: 201 }));
+    return withMobileCors(NextResponse.json({ client: serializeClient(client, tope) }, { status: 201 }));
   } catch (error) {
     log.error({ err: error }, "Error creating client");
     return withMobileCors(NextResponse.json({ error: "Error al crear cliente" }, { status: 500 }));

@@ -7,7 +7,7 @@ import { requirePortalApiKey, requireNivel } from "@/lib/portal-api-auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { findClientContact } from "@/lib/client-portal";
 import { getContactProductTags, describeTag } from "@/lib/discount-tags";
-import { round2 } from "@/lib/discount-tag-calc";
+import { round2, tagOverPromo } from "@/lib/discount-tag-calc";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/portal/v1/contacts/[contactId]/prices");
@@ -86,9 +86,10 @@ export async function GET(
     );
 
     const items = products.map((product) => {
-      const tag = tags[product.id] ?? null;
+      const pactada = tags[product.id] ?? null;
+      const tag = pactada && tagOverPromo(pactada, product);
       const precioLista = usdToArs(positive(product.listPriceUsd), rate) ?? 0;
-      // Con promoción, la etiqueta se aplica sobre el promocional: es lo que hace la venta.
+      // Con promoción el escalafón no se acumula: descuenta solo si mejora el promocional.
       const base = usdToArs(chargePriceUsd(product), rate) ?? 0;
       // La misma aritmética que la venta: el descuento se calcula sobre el total
       // de la línea, que acá es el precio de una unidad.

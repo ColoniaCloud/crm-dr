@@ -695,6 +695,7 @@ export default function SaleDetailPage() {
                   <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                     <span>{item.quantity} × {formatCurrency(item.unitPrice)}</span>
                     {item.product.sku && <span className="font-mono">{item.product.sku}</span>}
+                    {desc <= 0 && item.discountTagLabel && <span>{item.discountTagLabel}</span>}
                     {desc > 0 && (
                       <span className="text-primary">
                         -{formatCurrency(item.tagDiscount)}{item.discountTagLabel ? ` · ${item.discountTagLabel}` : ""}
@@ -738,7 +739,7 @@ export default function SaleDetailPage() {
                         )}
                       </span>
                     ) : (
-                      <span className="text-muted-foreground text-xs">—</span>
+                      <span className="text-muted-foreground text-xs">{item.discountTagLabel ?? "—"}</span>
                     )}
                   </TableCell>
                   <TableCell className="text-right font-medium">
