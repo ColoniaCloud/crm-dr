@@ -19,9 +19,11 @@ import { formatUsd, positive, webPrices } from "@/lib/pricing";
 import { similarExistingLine, suggestWebFields, type SuggestedField } from "@/lib/web-catalog-suggest";
 
 /**
- * Formulario de edición de un producto, en pantalla completa (ruta
- * /products/[id]/edit). Antes era un modal dentro de la ficha: en el celular
- * ocupaba casi 3,5 pantallas y un toque afuera lo cerraba con todo lo cargado.
+ * Formulario de un producto, en pantalla completa: sirve para editar
+ * (/products/[id]/edit, con `product`) y para crear (/products/new, con
+ * `product={null}`). Antes la edición era un modal dentro de la ficha: en el
+ * celular ocupaba casi 3,5 pantallas y un toque afuera lo cerraba con todo
+ * lo cargado.
  */
 
 export interface Discount {
@@ -126,8 +128,23 @@ const SHADE_OPTIONS = Array.from({ length: 15 }, (_, i) => {
 });
 
 
+/** Un producto nuevo: todo vacío. Stock en 0 y sin garantía; el valor sin tope de instalaciones es el default de 15. */
+const EMPTY_STATE = {
+  form: {
+    name: "", category: "AUTOMOTIVE", subcategory: "", brand: "", sku: "", factoryCode: "", width: "", length: "",
+    shade: "", stock: "0", minStock: "0", listPriceUsd: "", promoPriceUsd: "", cost: "", description: "", imageUrl: "",
+    warrantyEnabled: false, rollWarrantyMonths: "24", installWarrantyMonths: "12", maxInstallations: "15",
+    webPublished: false, webPriceAuto: true, webPriceUsd: "", webLine: "", webTier: "", technology: "",
+    vlt: "", uvr: "", ir: "", thicknessValue: "", thicknessUnit: "", warrantyYears: "",
+  },
+  suggested: {} as WebSuggestedSources,
+  discounts: [] as Discount[],
+  priceTiers: [] as PriceTier[],
+};
+
 /** El formulario con los valores del producto. Los campos web vacíos se completan con lo que la ficha ya dice. */
-function buildInitialState(data: ProductEditable) {
+function buildInitialState(data: ProductEditable | null) {
+  if (!data) return EMPTY_STATE;
   const webNow = {
     vlt: data.vlt != null ? String(data.vlt) : "",
     technology: data.technology ?? "",
@@ -198,10 +215,13 @@ function Section({
 export function ProductEditForm({
   product, onSaved, onCancel,
 }: {
-  product: ProductEditable;
-  onSaved: () => void;
+  /** El producto a editar, o null para crear uno nuevo. */
+  product: ProductEditable | null;
+  /** Se llama después de guardar, con el id del producto (el nuevo, si se creó). */
+  onSaved: (saved: { id: string }) => void;
   onCancel: () => void;
 }) {
+  const isCreate = product === null;
   const { data: session } = useSession();
   // Costo landed: solo SUPERADMIN (lib/money-visibility.ts).
   const canSeeCost = canSeeFactoryCost(session?.user?.role);
@@ -249,8 +269,8 @@ export function ProductEditForm({
     setSaving(true);
     setError("");
     try {
-      const res = await fetch(`/api/products/${product.id}`, {
-        method: "PATCH",
+      const res = await fetch(isCreate ? "/api/products" : `/api/products/${product.id}`, {
+        method: isCreate ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: form.name,
@@ -295,14 +315,17 @@ export function ProductEditForm({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        throw new Error(data?.error ?? "Error al guardar");
+        throw new Error(data?.error ?? (isCreate ? "Error al crear el producto" : "Error al guardar"));
       }
+      const saved = (await res.json().catch(() => null)) as { id?: string } | null;
+      const savedId = saved?.id ?? product?.id;
+      if (!savedId) throw new Error("El producto se guardó pero no pude abrirlo. Volvé a la lista.");
       // Lo guardado pasa a ser lo «sin cambios»: así al salir no pregunta.
       setBaseline(JSON.stringify({ form, discounts, priceTiers }));
       setSaveOk(true);
-      setTimeout(onSaved, 700);
+      setTimeout(() => onSaved({ id: savedId }), 700);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error al guardar");
+      setError(err instanceof Error ? err.message : isCreate ? "Error al crear el producto" : "Error al guardar");
       window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
     } finally {
       setSaving(false);
@@ -385,7 +408,7 @@ export function ProductEditForm({
       <Section title="Datos del producto" hint="Nombre, categoría, marca y códigos">
         <div className="space-y-1">
               <Label>Nombre *</Label>
-              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required placeholder={isCreate ? "Ej: Lámina Premium Negro" : undefined} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -533,7 +556,7 @@ export function ProductEditForm({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label>Stock</Label>
+                <Label>{isCreate ? "Stock inicial" : "Stock"}</Label>
                 <Input type="number" min="0" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
               </div>
               <div className="space-y-1">
@@ -656,8 +679,8 @@ export function ProductEditForm({
             
       </Section>
 
-      <Section title="Catálogo web" hint="Lo que se publica en kristallfilm.com">
-        <WebCatalogSection form={form} setForm={setForm} suggested={webSuggested} setSuggested={setWebSuggested} />
+      <Section title="Catálogo web" hint="Lo que se publica en kristallfilm.com" defaultOpen={!isCreate}>
+        <WebCatalogSection form={form} setForm={setForm} suggested={webSuggested} setSuggested={setWebSuggested} createMode={isCreate} />
 
             
       </Section>
@@ -718,7 +741,11 @@ export function ProductEditForm({
         <div className="flex w-full gap-2 sm:w-auto">
           <Button variant="outline" type="button" onClick={cancel} className="h-11 flex-1 sm:flex-none">Cancelar</Button>
           <Button type="submit" disabled={saving || saveOk} className="h-11 flex-1 gap-2 sm:flex-none">
-            {saveOk ? <><Check size={16} /> Guardado</> : saving ? "Guardando..." : "Guardar cambios"}
+            {saveOk
+              ? <><Check size={16} /> {isCreate ? "Creado" : "Guardado"}</>
+              : saving
+                ? (isCreate ? "Creando..." : "Guardando...")
+                : (isCreate ? "Crear producto" : "Guardar cambios")}
           </Button>
         </div>
       </div>
@@ -735,8 +762,10 @@ type WebForm = WebFormFields & { brand: string; sku: string; listPriceUsd: strin
  * después de guardar. Ver src/lib/web-catalog.ts.
  */
 function WebCatalogSection<F extends WebForm>({
-  form, setForm, suggested, setSuggested,
+  form, setForm, suggested, setSuggested, createMode = false,
 }: {
+  /** Producto nuevo: todavía no se puede publicar, eso se hace desde su ficha (el alta ignora el interruptor). */
+  createMode?: boolean;
   form: F;
   setForm: (f: F) => void;
   suggested: WebSuggestedSources;
@@ -773,7 +802,9 @@ function WebCatalogSection<F extends WebForm>({
             <Globe size={14} className="text-primary" /> Publicar en kristallfilm.com
           </Label>
           <p id="webPublishedHelp" className="text-xs text-muted-foreground">
-            {form.webPublished && faltaParaPublicar
+            {createMode
+              ? "Se publica desde la ficha del producto, una vez creado."
+              : form.webPublished && faltaParaPublicar
               ? faltaParaPublicar
               : form.webPublished
                 ? "Se ve en la web unos minutos después de guardar."
@@ -784,7 +815,7 @@ function WebCatalogSection<F extends WebForm>({
           id="webPublished"
           checked={form.webPublished}
           onCheckedChange={(v) => set({ webPublished: v })}
-          disabled={!form.webPublished && !marcaOk}
+          disabled={createMode || (!form.webPublished && !marcaOk)}
           aria-describedby="webPublishedHelp"
         />
       </div>
