@@ -24,6 +24,8 @@ import {
 } from "@/components/icons";
 import { ProductPrice } from "@/components/products/product-price";
 import { ImportWebCatalog } from "@/components/products/import-web-catalog";
+import { CategoryIcon } from "@/components/products/category-icon";
+import { WebStatusBadge } from "@/components/products/web-status-badge";
 
 // -- Constants ---------------------------------------------------------------
 const SUBCATEGORIES: Record<string, { value: string; label: string }[]> = {
@@ -53,11 +55,37 @@ const CATEGORY_LABEL: Record<string, string> = {
   PPF: "PPF",
 };
 
-const CATEGORY_COLORS: Record<string, string> = {
-  AUTOMOTIVE: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300",
-  ARCHITECTURAL: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300",
-  PPF: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
-};
+/** Texto corto de una etiqueta (descuento) del producto: «Mayorista», o su valor si no tiene nombre. */
+function discountText(d: Discount): string {
+  const value = d.type === "PERCENTAGE" ? `${Number(d.value)}%` : `USD ${Number(d.value)}`;
+  return d.label?.trim() || value;
+}
+
+/** Las etiquetas del producto como chips; muestra las primeras y el resto en «+N». */
+function ProductTags({ discounts, max = 2 }: { discounts: Discount[]; max?: number }) {
+  if (discounts.length === 0) return <span className="text-muted-foreground/50">—</span>;
+  const shown = discounts.slice(0, max);
+  const rest = discounts.length - shown.length;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {shown.map((d, i) => (
+        <Badge
+          key={d.id ?? i}
+          variant="secondary"
+          title={`${d.label?.trim() || "Descuento"}: -${d.type === "PERCENTAGE" ? `${Number(d.value)}%` : `USD ${Number(d.value)}`}`}
+          className="max-w-[9rem] truncate font-medium"
+        >
+          {discountText(d)}
+        </Badge>
+      ))}
+      {rest > 0 && (
+        <span className="text-xs text-muted-foreground" title={discounts.slice(max).map(discountText).join(", ")}>
+          +{rest}
+        </span>
+      )}
+    </div>
+  );
+}
 
 // -- Types -------------------------------------------------------------------
 interface Discount {
@@ -85,6 +113,8 @@ interface Product {
   description: string | null;
   imageUrl: string | null;
   active: boolean;
+  webPublished: boolean;
+  webLine: string | null;
   createdAt: string;
   discounts: Discount[];
   _count: { units: number };
@@ -494,9 +524,8 @@ export default function ProductsPage() {
                   <div className="flex-1 min-w-0 space-y-0.5">
                     <p className="font-medium text-sm truncate">{product.name}</p>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge className={`text-[10px] px-1.5 py-0 border-0 ${CATEGORY_COLORS[product.category] ?? "bg-zinc-100 text-zinc-700"}`}>
-                        {CATEGORY_LABEL[product.category] ?? product.category}
-                      </Badge>
+                      <CategoryIcon category={product.category} className="h-6 w-6 rounded-md" />
+                      <WebStatusBadge product={product} className="text-[10px] px-1.5 py-0" />
                       {product.brand && <span className="text-xs text-muted-foreground">{product.brand}</span>}
                       {product.shade && <span className="text-xs text-muted-foreground">{product.shade}%</span>}
                     </div>
@@ -528,13 +557,14 @@ export default function ProductsPage() {
                         aria-label="Seleccionar todos"
                       />
                     </TableHead>
+                    <TableHead className="w-12"><span className="sr-only">Categoría</span></TableHead>
                     <TableHead>Imagen</TableHead>
                     <TableHead>Nombre</TableHead>
                     <TableHead>SKU</TableHead>
-                    <TableHead>Cód. Fábrica</TableHead>
+                    <TableHead>Web</TableHead>
                     <TableHead>Stock</TableHead>
                     <TableHead>Precio</TableHead>
-                    <TableHead>Categoría</TableHead>
+                    <TableHead>Etiquetas</TableHead>
                     <TableHead>Marca</TableHead>
                     <TableHead>Estado</TableHead>
                   </TableRow>
@@ -554,6 +584,9 @@ export default function ProductsPage() {
                         />
                       </TableCell>
                       <TableCell>
+                        <CategoryIcon category={product.category} />
+                      </TableCell>
+                      <TableCell>
                         {product.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={product.imageUrl} alt={product.name}
@@ -568,8 +601,8 @@ export default function ProductsPage() {
                       <TableCell className="text-xs font-mono text-muted-foreground">
                         {product.sku ?? <span className="text-muted-foreground/50">—</span>}
                       </TableCell>
-                      <TableCell className="text-xs font-mono text-muted-foreground">
-                        {product.factoryCode ?? <span className="text-muted-foreground/50">—</span>}
+                      <TableCell>
+                        <WebStatusBadge product={product} />
                       </TableCell>
                       <TableCell>
                         <span className={product.stock <= product.minStock ? "font-bold text-red-500" : "font-medium"}>
@@ -579,9 +612,7 @@ export default function ProductsPage() {
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-medium"><ProductPrice product={product} /></TableCell>
                       <TableCell>
-                        <Badge className={`text-xs border-0 ${CATEGORY_COLORS[product.category] ?? "bg-zinc-100 text-zinc-700"}`}>
-                          {CATEGORY_LABEL[product.category] ?? product.category}
-                        </Badge>
+                        <ProductTags discounts={product.discounts} />
                       </TableCell>
                       <TableCell className="text-sm">{product.brand ?? "-"}</TableCell>
                       <TableCell>
@@ -595,7 +626,7 @@ export default function ProductsPage() {
                   ))}
                   {visibleProducts.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={9} className="text-center text-muted-foreground py-8">
+                      <TableCell colSpan={11} className="text-center text-muted-foreground py-8">
                         No se encontraron productos
                       </TableCell>
                     </TableRow>

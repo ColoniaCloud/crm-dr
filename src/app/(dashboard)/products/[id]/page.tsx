@@ -4,6 +4,8 @@ import { canSeeFactoryCost } from "@/lib/money-visibility";
 import { useState, useEffect, useRef, use } from "react";
 import { WarrantyRollCoverage } from "@/components/products/warranty-roll-coverage";
 import { ProductSkuQr } from "@/components/products/product-sku-qr";
+import { CategoryIcon } from "@/components/products/category-icon";
+import { WebStatusBadge } from "@/components/products/web-status-badge";
 import { WebLineLogoField } from "@/components/products/web-line-logo-field";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -23,11 +25,8 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
-  Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
   ArrowLeft, Package, Sparkles, Plus, Trash2, Send, QrCode, Check, ImagePlus,
-  Pencil, DollarSign, Layers, Tag, BarChart3, Info, AlertTriangle, Globe,
+  Pencil, Layers, Tag, Info, AlertTriangle, Globe,
 } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
 import { UsdPriceField, UsdRateNote } from "@/components/products/usd-price-field";
@@ -80,12 +79,6 @@ const CATEGORY_LABEL: Record<string, string> = {
   AUTOMOTIVE: "Automotriz",
   ARCHITECTURAL: "Arquitectónica",
   PPF: "PPF",
-};
-
-const CATEGORY_COLORS: Record<string, string> = {
-  AUTOMOTIVE: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300",
-  ARCHITECTURAL: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300",
-  PPF: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
 };
 
 const ROLL_STATUS_LABEL: Record<string, string> = {
@@ -490,250 +483,197 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     </div>
   );
 
+  if (!product) return null;
+
+  const lowStock = product.stock <= product.minStock;
+  const promoUsd = activePromoUsd(product);
+  const margin = canSeeCost && product.cost != null && product.price != null && product.price > 0
+    ? { pct: ((product.price - product.cost) / product.price) * 100, abs: product.price - product.cost }
+    : null;
+  const rollSize = Number(product.width) > 0 && Number(product.length) > 0
+    ? `${Number(product.length).toLocaleString("es-AR", { maximumFractionDigits: 2 })} m × ${Number(product.width).toLocaleString("es-AR", { maximumFractionDigits: 2 })} m`
+    : null;
+  const tiers = (product as ProductDetail & { priceTiers?: PriceTier[] }).priceTiers ?? [];
+  const packTiers = tiers.filter((t) => t.tierType === "PACK");
+  const volumeTiers = tiers.filter((t) => t.tierType === "VOLUME");
+
   return (
     <div className="space-y-6 pb-10">
 
-      {/* ── Hero ── */}
-      <div className="relative rounded-xl overflow-hidden">
-        {/* Background image */}
-        {product?.imageUrl ? (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={product.imageUrl}
-              alt={product.name}
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/60 to-black/90" />
-          </>
-        ) : (
-          <div className="absolute inset-0 bg-gradient-to-b from-zinc-800 to-zinc-950" />
-        )}
+      {/* ── Encabezado: quién es el producto y la acción principal (Editar) ── */}
+      <header className="space-y-4">
+        <button
+          onClick={() => router.back()}
+          className="-ml-1 inline-flex min-h-9 items-center gap-1.5 rounded-md px-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft size={16} /> Volver a productos
+        </button>
 
-        {/* Hero content */}
-        <div className="relative z-10 px-6 py-10 md:px-10 md:py-14">
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-1.5 text-sm text-white/70 hover:text-white transition-colors mb-6"
-          >
-            <ArrowLeft size={16} /> Volver a productos
-          </button>
-
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h1 className="text-3xl md:text-4xl font-bold text-white">{product?.name}</h1>
-              <div className="flex flex-wrap items-center gap-2 mt-3">
-                <Badge className={`text-xs border-0 ${CATEGORY_COLORS[product?.category ?? ""] ?? ""}`}>
-                  {CATEGORY_LABEL[product?.category ?? ""] ?? product?.category}
-                </Badge>
-                {product?.subcategory && (
-                  <Badge variant="secondary" className="text-xs">{product.subcategory}</Badge>
-                )}
-                {product?.webPublished && (
-                  <Badge variant="outline" className="text-xs text-white/80 border-white/30 gap-1">
-                    <Globe size={11} /> En kristallfilm.com
-                  </Badge>
-                )}
-                {product?.brand && (
-                  <Badge variant="outline" className="text-xs text-white/80 border-white/30">{product.brand}</Badge>
-                )}
-                {product?.sku && (
-                  <Badge variant="outline" className="text-xs text-white/80 border-white/30">SKU: {product.sku}</Badge>
-                )}
-                {product?.factoryCode && (
-                  <Badge variant="outline" className="text-xs text-white/80 border-white/30">Cód. fábrica: {product.factoryCode}</Badge>
-                )}
-                {product?.shade && (
-                  <Badge variant="outline" className="text-xs text-white/80 border-white/30">Tonalidad: {product.shade}%</Badge>
-                )}
-                {product && product.stock <= product.minStock && (
-                  <Badge variant="destructive" className="text-xs">Stock Bajo</Badge>
-                )}
-              </div>
-              {product?.description && (
-                <p className="text-white/70 text-sm mt-4 max-w-2xl line-clamp-2">{product.description}</p>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-4">
+            <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border bg-muted sm:h-24 sm:w-24">
+              {product.imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center">
+                  <Package size={28} className="text-muted-foreground/60" />
+                </div>
               )}
             </div>
-            <Button onClick={openEditModal} className="gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white border border-white/20 shrink-0">
-              <Pencil size={15} />
-              Editar producto
-            </Button>
+
+            <div className="min-w-0 space-y-2">
+              <h1 className="text-balance text-2xl font-bold leading-tight tracking-tight sm:text-3xl">{product.name}</h1>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                  <CategoryIcon category={product.category} className="h-7 w-7" />
+                  {CATEGORY_LABEL[product.category] ?? product.category}
+                  {product.subcategory && <span>· {product.subcategory}</span>}
+                </span>
+                <WebStatusBadge product={product} />
+                {!product.active && <Badge variant="secondary" className="font-medium">Desactivado</Badge>}
+                {lowStock && <Badge variant="destructive" className="font-medium">Stock bajo</Badge>}
+              </div>
+            </div>
           </div>
+
+          <Button onClick={openEditModal} size="lg" className="h-11 w-full gap-2 sm:w-auto sm:shrink-0">
+            <Pencil size={16} />
+            Editar producto
+          </Button>
         </div>
-      </div>
+      </header>
 
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-600">{error}</div>}
 
-      {/* ── Info cards ── */}
-      {product && (
-        <TooltipProvider>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Card
-                  className="relative overflow-hidden border border-zinc-800 cursor-default"
-                  style={{ background: "radial-gradient(circle at top right, #27272a 0%, #000000 65%)" }}
-                >
-                  <CardContent className="flex flex-col items-center justify-center text-center py-6">
-                    <div className="flex items-center gap-1.5 text-zinc-400 mb-2">
-                      <DollarSign size={14} />
-                      <span className="text-xs">Precio de lista (IVA incluido)</span>
-                    </div>
-                    <p className="text-2xl font-bold text-white">
-                      {product.listPriceUsd !== null ? formatUsd(product.listPriceUsd) : "Sin precio"}
-                    </p>
-                    {activePromoUsd(product) !== null && (
-                      <p className="mt-1 text-sm font-semibold text-amber-400">Promo {formatUsd(activePromoUsd(product)!)}</p>
+      {/* En el celular el precio y el stock van primero: es lo que se viene a consultar. */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+
+        {/* ── Columna lateral: datos puntuales ── */}
+        <aside className="space-y-6 lg:col-start-2 lg:row-start-1">
+          <Card className="gap-0 py-0">
+            <div className="border-b px-5 py-5">
+              <p className="text-xs font-medium text-muted-foreground">
+                {promoUsd !== null ? "Precio promocional" : "Precio de lista"} · IVA incluido
+              </p>
+              {product.listPriceUsd !== null ? (
+                <>
+                  <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-3xl font-semibold tabular-nums tracking-tight">
+                    {formatUsd(promoUsd ?? product.listPriceUsd)}
+                    {promoUsd !== null && (
+                      <span className="text-base font-normal text-muted-foreground line-through">{formatUsd(product.listPriceUsd)}</span>
                     )}
-                    {product.price !== null && (
-                      <p className="mt-1 text-xs text-zinc-400">{formatArs(product.price)} al dólar BNA</p>
-                    )}
-                  </CardContent>
-                </Card>
-              </TooltipTrigger>
-              <TooltipContent>Dólares, con el IVA incluido. En pesos, lo que se cobra hoy por unidad.</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Card
-                  className="relative overflow-hidden border border-zinc-800 cursor-default"
-                  style={{ background: "radial-gradient(circle at top right, #27272a 0%, #000000 65%)" }}
-                >
-                  <CardContent className="flex flex-col items-center justify-center text-center py-6">
-                    <div className="flex items-center gap-1.5 text-zinc-400 mb-2">
-                      <Layers size={14} />
-                      <span className="text-xs">Stock</span>
-                    </div>
-                    <p className={`text-2xl font-bold ${product.stock <= product.minStock ? "text-red-400" : "text-white"}`}>
-                      {product.stock}
-                      <span className="text-sm font-normal text-zinc-500 ml-1">/ {product.minStock} m&#237;n.</span>
-                    </p>
-                  </CardContent>
-                </Card>
-              </TooltipTrigger>
-              <TooltipContent>Stock disponible</TooltipContent>
-            </Tooltip>
-
-            {canSeeCost && product.cost != null && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Card
-                    className="relative overflow-hidden border border-zinc-800 cursor-default"
-                    style={{ background: "radial-gradient(circle at top right, #27272a 0%, #000000 65%)" }}
-                  >
-                    <CardContent className="flex flex-col items-center justify-center text-center py-6">
-                      <div className="flex items-center gap-1.5 text-zinc-400 mb-2">
-                        <Tag size={14} />
-                        <span className="text-xs">Costo landed</span>
-                      </div>
-                      <p className="text-2xl font-bold text-white">{formatCurrency(product.cost)}</p>
-                    </CardContent>
-                  </Card>
-                </TooltipTrigger>
-                <TooltipContent>Precio de costo del rollo en Argentina</TooltipContent>
-              </Tooltip>
-            )}
-
-            {canSeeCost && product.cost != null && product.price != null && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Card
-                    className="relative overflow-hidden border border-zinc-800 cursor-default"
-                    style={{ background: "radial-gradient(circle at top right, #27272a 0%, #000000 65%)" }}
-                  >
-                    <CardContent className="flex flex-col items-center justify-center text-center py-6">
-                      <div className="flex items-center gap-1.5 text-zinc-400 mb-2">
-                        <BarChart3 size={14} />
-                        <span className="text-xs">Margen</span>
-                      </div>
-                      <p className="text-2xl font-bold text-green-400">
-                        {(((product.price - product.cost) / product.price) * 100).toFixed(1)}%
-                        <span className="text-sm font-normal text-zinc-500 ml-1">
-                          ({formatCurrency(product.price - product.cost)})
-                        </span>
-                      </p>
-                    </CardContent>
-                  </Card>
-                </TooltipTrigger>
-                <TooltipContent>Margen de ganancia</TooltipContent>
-              </Tooltip>
-            )}
-          </div>
-        </TooltipProvider>
-      )}
-
-      {/* ── QR del SKU: lo que va impreso en la caja y lee el POS ── */}
-      {product && <ProductSkuQr sku={product.sku} name={product.name} />}
-
-      {/* ── Discounts display ── */}
-      {product && product.discounts.length > 0 && (
-        <Card>
-          <CardHeader><CardTitle className="text-lg flex items-center gap-2"><Tag size={18} className="text-amber-500" /> Descuentos</CardTitle></CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {product.discounts.map((d, i) => {
-                const base = chargePriceUsd(product) ?? 0;
-                const discountedPrice = d.type === "PERCENTAGE"
-                  ? base * (1 - d.value / 100)
-                  : base - d.value;
-                return (
-                  <div key={i} className="rounded-lg border p-4 flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium">{d.label || `Descuento ${i + 1}`}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        -{d.type === "PERCENTAGE" ? `${d.value}%` : formatUsd(Number(d.value))}
-                      </p>
-                    </div>
-                    <p className="text-lg font-bold text-amber-600">{formatUsd(discountedPrice)}</p>
-                  </div>
-                );
-              })}
+                  </p>
+                  {product.price !== null && (
+                    <p className="mt-1 text-sm text-muted-foreground tabular-nums">{formatArs(product.price)} al dólar BNA</p>
+                  )}
+                </>
+              ) : (
+                <p className="mt-1 text-xl font-medium text-muted-foreground">Sin precio</p>
+              )}
             </div>
-          </CardContent>
-        </Card>
-      )}
+            <dl className="divide-y px-5">
+              <DataRow label="Stock">
+                <span className={lowStock ? "font-semibold text-destructive" : ""}>{product.stock}</span>
+                <span className="ml-1 font-normal text-muted-foreground">/ {product.minStock} mín.</span>
+              </DataRow>
+              {canSeeCost && product.cost != null && (
+                <DataRow label="Costo landed">{formatCurrency(product.cost)}</DataRow>
+              )}
+              {margin && (
+                <DataRow label="Margen">
+                  <span className="text-emerald-600 dark:text-emerald-400">{margin.pct.toFixed(1)}%</span>
+                  <span className="ml-1 font-normal text-muted-foreground">({formatCurrency(margin.abs)})</span>
+                </DataRow>
+              )}
+            </dl>
+            <div className="h-1" />
+          </Card>
 
-      {/* ── Price Tiers display ── */}
-      {product && (product as ProductDetail & { priceTiers?: PriceTier[] }).priceTiers && (product as ProductDetail & { priceTiers?: PriceTier[] }).priceTiers!.length > 0 && (() => {
-        const tiers = (product as ProductDetail & { priceTiers?: PriceTier[] }).priceTiers!;
-        const packTiers = tiers.filter((t) => t.tierType === "PACK");
-        const volumeTiers = tiers.filter((t) => t.tierType === "VOLUME");
-        return (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {packTiers.length > 0 && (
-              <Card>
-                <CardHeader><CardTitle className="text-lg flex items-center gap-2"><Package size={18} className="text-blue-500" /> Precios por Pack</CardTitle></CardHeader>
-                <CardContent>
-                  <div className="space-y-2">
-                    {packTiers.map((t, i) => (
-                      <div key={i} className="rounded-lg border p-3 flex items-center justify-between">
-                        <span className="text-sm font-medium">{t.minQty} {t.minQty === 1 ? "rollo" : "rollos"}</span>
-                        <span className="text-lg font-bold text-blue-600">{formatUsd(Number(t.price))}</span>
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-            {volumeTiers.length > 0 && (
-              <Card>
-                <CardHeader><CardTitle className="text-lg flex items-center gap-2"><Layers size={18} className="text-green-500" /> Precios por Volumen</CardTitle></CardHeader>
-                <CardContent>
-                  <div className="space-y-2">
-                    {volumeTiers.map((t, i) => (
-                      <div key={i} className="rounded-lg border p-3 flex items-center justify-between">
-                        <span className="text-sm font-medium">{t.minQty}+ unidades</span>
-                        <span className="text-lg font-bold text-green-600">{formatUsd(Number(t.price))}/u</span>
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-          </div>
-        );
-      })()}
+          <Card className="gap-0 py-0">
+            <CardHeader className="px-5 pb-1 pt-5"><CardTitle className="text-sm font-semibold">Identificación</CardTitle></CardHeader>
+            <dl className="divide-y px-5 pb-2">
+              <DataRow label="SKU">{product.sku ? <code className="font-mono text-[13px]">{product.sku}</code> : <Empty />}</DataRow>
+              <DataRow label="Cód. fábrica">{product.factoryCode ? <code className="font-mono text-[13px]">{product.factoryCode}</code> : <Empty />}</DataRow>
+              <DataRow label="Marca">{product.brand ?? <Empty />}</DataRow>
+              <DataRow label="Tonalidad">{product.shade ? (/^\d+$/.test(product.shade) ? `${product.shade}%` : product.shade) : <Empty />}</DataRow>
+              <DataRow label="Rollo">{rollSize ?? <Empty />}</DataRow>
+              <DataRow label="Línea web">{product.webLine ?? <Empty />}</DataRow>
+              <DataRow label="Garantía">
+                {product.warrantyConfig
+                  ? `${product.warrantyConfig.rollWarrantyMonths} / ${product.warrantyConfig.installWarrantyMonths} meses`
+                  : <Empty />}
+              </DataRow>
+            </dl>
+          </Card>
+
+          <ProductSkuQr sku={product.sku} name={product.name} />
+        </aside>
+
+        {/* ── Columna principal ── */}
+        <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-1">
+
+          {/* Descuentos */}
+          {product.discounts.length > 0 && (
+            <Card>
+              <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Tag size={17} className="text-amber-500" /> Descuentos</CardTitle></CardHeader>
+              <CardContent>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {product.discounts.map((d, i) => {
+                    const base = chargePriceUsd(product) ?? 0;
+                    const discountedPrice = d.type === "PERCENTAGE" ? base * (1 - d.value / 100) : base - d.value;
+                    return (
+                      <li key={i} className="flex items-center justify-between gap-3 rounded-lg border px-4 py-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{d.label || `Descuento ${i + 1}`}</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            -{d.type === "PERCENTAGE" ? `${d.value}%` : formatUsd(Number(d.value))}
+                          </p>
+                        </div>
+                        <p className="text-base font-semibold tabular-nums text-amber-600 dark:text-amber-400">{formatUsd(discountedPrice)}</p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Precios por pack / volumen */}
+          {(packTiers.length > 0 || volumeTiers.length > 0) && (
+            <div className="grid gap-6 sm:grid-cols-2">
+              {packTiers.length > 0 && (
+                <Card>
+                  <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Package size={17} className="text-blue-500" /> Precios por pack</CardTitle></CardHeader>
+                  <CardContent>
+                    <ul className="space-y-2">
+                      {packTiers.map((t, i) => (
+                        <li key={i} className="flex items-center justify-between rounded-lg border px-4 py-2.5">
+                          <span className="text-sm font-medium">{t.minQty} {t.minQty === 1 ? "rollo" : "rollos"}</span>
+                          <span className="font-semibold tabular-nums">{formatUsd(Number(t.price))}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </CardContent>
+                </Card>
+              )}
+              {volumeTiers.length > 0 && (
+                <Card>
+                  <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Layers size={17} className="text-green-500" /> Precios por volumen</CardTitle></CardHeader>
+                  <CardContent>
+                    <ul className="space-y-2">
+                      {volumeTiers.map((t, i) => (
+                        <li key={i} className="flex items-center justify-between rounded-lg border px-4 py-2.5">
+                          <span className="text-sm font-medium">{t.minQty}+ unidades</span>
+                          <span className="font-semibold tabular-nums">{formatUsd(Number(t.price))}/u</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          )}
 
       {/* ── Description ── */}
       {product?.description && (
@@ -929,6 +869,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           )}
         </CardContent>
       </Card>
+        </div>
+      </div>
 
       {/* ── Edit Product Modal ── */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
@@ -1256,6 +1198,18 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     </div>
   );
 }
+
+/** Una fila de «etiqueta — valor» de las fichas laterales. */
+function DataRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-3">
+      <dt className="shrink-0 text-sm text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-sm font-medium tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+const Empty = () => <span className="font-normal text-muted-foreground/60">—</span>;
 
 // ── Catálogo de kristallfilm.com ───────────────────────────────────────────────
 type WebForm = typeof EMPTY_WEB_FORM & { brand: string; sku: string; listPriceUsd: string; promoPriceUsd: string; category: string };

@@ -40,6 +40,7 @@ import {
   CallRinging02Icon,
   Camera01Icon,
   Cancel01Icon,
+  CarFrontIcon,
   CancelCircleIcon,
   ChartColumnIcon,
   ChartIncreaseIcon,
@@ -309,6 +310,7 @@ export const Target = hugeicon(Target02Icon, "Target");
 export const Timer = hugeicon(Timer02Icon, "Timer");
 export const Trash2 = hugeicon(Delete02Icon, "Trash2");
 export const TrendingUp = hugeicon(ChartIncreaseIcon, "TrendingUp");
+export const Car = hugeicon(CarFrontIcon, "Car");
 export const Truck = hugeicon(DeliveryTruck01Icon, "Truck");
 export const Underline = hugeicon(TextUnderlineIcon, "Underline");
 export const Undo2 = hugeicon(Undo02Icon, "Undo2");

@@ -5,6 +5,7 @@ import { logoVersionsBySlug } from "@/lib/web-lines";
 import { getUsdRate, type UsdRateInfo } from "@/lib/exchange-rate";
 import { round2, usdToArs, webPrices } from "@/lib/pricing";
 import { ensureUsdPrices } from "@/lib/usd-price-migration";
+import { isKristallBrand, webPublishBlocker } from "@/lib/web-publish";
 
 /**
  * El catálogo que publica kristallfilm.com, armado desde los productos del CRM.
@@ -13,10 +14,11 @@ import { ensureUsdPrices } from "@/lib/usd-price-migration";
  * Ahora el CRM es la fuente: kristall-web llama a `GET /api/public/catalog` y lo
  * cachea unos minutos, así que un cambio en la ficha se ve en la web sin deploy.
  *
- * Qué se publica: productos de marca Kristall, con el interruptor «Publicar en la
- * web» prendido, con SKU (es el código y la URL de la ficha) y con línea (agrupa
- * los productos en la web). El estado activo/inactivo del CRM no cuenta: decide
- * si el POS lo vende, no si la web lo muestra.
+ * Qué se publica: productos ACTIVOS de marca Kristall, con el interruptor «Publicar
+ * en la web» prendido, con SKU (es el código y la URL de la ficha) y con línea
+ * (agrupa los productos en la web). Desactivar un producto lo saca de la web aunque
+ * el interruptor siga prendido: es el único lugar donde se decide qué sale, y
+ * kristall-web (catálogo, sitemap, feed de Google/Meta, llms.txt) lee solo de acá.
  *
  * No se publica la descripción del CRM: es texto interno («Cargar precio y
  * activar», notas del equipo). Los textos de la web siguen siendo editoriales.
@@ -63,17 +65,7 @@ export interface WebCatalogLine {
   logoVersion: string | null;
 }
 
-export function isKristallBrand(brand: string | null | undefined): boolean {
-  return !!brand && brand.toLowerCase().includes("kristall");
-}
-
-/** Lo que le falta a un producto para poder salir en la web, o null si nada. */
-export function webPublishBlocker(p: { brand: string | null; sku: string | null; webLine: string | null }): string | null {
-  if (!isKristallBrand(p.brand)) return "Solo se publican en la web los productos de marca Kristall.";
-  if (!p.sku?.trim()) return "Para publicarlo en la web necesita SKU: es el código y la dirección de su ficha.";
-  if (!p.webLine?.trim()) return "Para publicarlo en la web necesita la línea (ej. Klass, Keram X).";
-  return null;
-}
+export { isKristallBrand, webPublishBlocker };
 
 const fmtMeters = (n: number) => new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 }).format(n);
 
@@ -199,7 +191,7 @@ export async function getWebCatalog(): Promise<{
   await ensureUsdPrices();
   const [rows, logos, cotizacion] = await Promise.all([
     prisma.product.findMany({
-      where: { webPublished: true, sku: { not: null }, webLine: { not: null } },
+      where: { active: true, webPublished: true, sku: { not: null }, webLine: { not: null } },
       orderBy: [{ category: "asc" }, { webLine: "asc" }, { vlt: "asc" }, { sku: "asc" }],
     }),
     logoVersionsBySlug(),
