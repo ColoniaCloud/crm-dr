@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
-import { faltanMedidas } from "@/lib/product-medidas";
+import { faltanMedidas, faltanMedidasParaMetros } from "@/lib/product-medidas";
 import { canSeeFactoryCost, hideFactoryCost } from "@/lib/money-visibility";
 import { parsePriceFields, withPrices } from "@/lib/pricing";
 import { getUsdRate } from "@/lib/exchange-rate";
@@ -102,6 +102,8 @@ export async function POST(request: Request) {
       length: productData.length,
     });
     if (falta) return NextResponse.json({ error: falta }, { status: 400 });
+    const faltaMetros = faltanMedidasParaMetros(productData);
+    if (faltaMetros) return NextResponse.json({ error: faltaMetros }, { status: 400 });
 
     const product = await prisma.$transaction(async (tx) => {
       const created = await tx.product.create({ data: productData });

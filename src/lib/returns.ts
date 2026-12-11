@@ -397,24 +397,15 @@ export async function createSaleReturn(
     });
   }
 
-  // El rollo es uno por ítem de venta, no uno por unidad: solo se libera
-  // cuando el ítem quedó devuelto entero.
+  // Un rollo por unidad: se liberan los que sobran de lo que el cliente conserva.
+  // Una venta vieja tiene un solo rollo por línea, así que con cualquier unidad
+  // en manos del cliente no se libera nada — igual que antes.
   const retainedRolls: string[] = [];
   for (const i of aDevolver) {
     const devueltoTotal = (devueltas.get(i.saleItem.id) ?? 0) + i.quantity;
-    if (devueltoTotal < i.saleItem.quantity) continue;
-
-    const roll = await tx.warrantyRoll.findUnique({
-      where: { saleItemId: i.saleItem.id },
-      select: { fullRollCode: true, installations: { select: { status: true } } },
-    });
-    if (!roll) continue;
-
-    if (roll.installations.some((inst) => inst.status === "ACTIVE")) {
-      retainedRolls.push(roll.fullRollCode);
-      continue;
-    }
-    await releaseRollForSaleItem(tx, i.saleItem.id);
+    retainedRolls.push(
+      ...(await releaseRollForSaleItem(tx, i.saleItem.id, i.saleItem.quantity - devueltoTotal))
+    );
   }
 
   // La mercadería volvió: la deuda baja siempre, haya salido plata o no.

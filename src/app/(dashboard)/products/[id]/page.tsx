@@ -89,6 +89,9 @@ interface ProductDetail {
   price: number | null;
   listPriceUsd: number | null;
   promoPriceUsd: number | null;
+  /** Por metro lineal: dólares y pesos de hoy. Null = no se vende por metro. */
+  meterPriceUsd: number | null;
+  meterPrice: number | null;
   cost: number | null;
   description: string | null;
   imageUrl: string | null;
@@ -299,6 +302,12 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               )}
             </div>
             <dl className="divide-y px-5">
+              {product.meterPriceUsd !== null && (
+                <DataRow label="Precio por metro">
+                  {formatUsd(product.meterPriceUsd)}
+                  {product.meterPrice !== null && <span className="ml-1 font-normal text-muted-foreground">· {formatArs(product.meterPrice)}</span>}
+                </DataRow>
+              )}
               <DataRow label="Stock">
                 <span className={lowStock ? "font-semibold text-destructive" : ""}>{product.stock}</span>
                 <span className="ml-1 font-normal text-muted-foreground">/ {product.minStock} mín.</span>

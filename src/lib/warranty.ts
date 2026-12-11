@@ -258,33 +258,37 @@ export function proyectarRollo(roll: RollTrace, esAdmin: boolean) {
 }
 
 /**
- * Links a WarrantyRoll to a SaleItem and creates one PENDING installation
- * slot on it. If the SaleItem already points at a specific traced unit
+ * Links one WarrantyRoll per unit sold (`quantity`) to a SaleItem and creates
+ * one PENDING installation slot on each. If the SaleItem already points at a specific traced unit
  * (productUnitId), it must use THAT unit's roll — not a random one — so the
  * warranty system stays consistent with what was actually sold. Otherwise:
  * prefer a roll already consigned at the buyer's OWN Punto de Reventa (saves
  * the buyer a physical shipment — they already have it on their shelf), and
  * only fall back to general FIFO (oldest IN_STOCK roll for the product,
- * anywhere) if they don't have one sitting there. No-op if no matching roll
- * is available.
+ * anywhere) if they don't have one sitting there.
+ *
+ * Hasta diciembre 2026 asignaba UN rollo por línea, sea cual sea la cantidad:
+ * vender 10 dejaba 9 rollos figurando libres y al cliente viendo uno solo.
  */
 /**
- * Resultado de intentar asignarle un rollo de garantía a una línea de venta.
+ * Resultado de intentar asignarle los rollos de garantía a una línea de venta.
  *
  * `sin-rollos-libres` es el que importa: el producto tiene garantía
- * configurada, así que la venta **debería** llevar un rollo, pero no quedaba
- * ninguno sin vender. Antes esto era un `return` mudo — la venta se confirmaba,
+ * configurada, así que la venta **debería** llevar un rollo por unidad, pero no
+ * alcanzaron los que quedaban sin vender (`faltan`). Antes esto era un `return` mudo — la venta se confirmaba,
  * nadie se enteraba, y el Cliente después abría su panel y veía la compra sin
  * stock. Que no se pueda asignar es un hecho legítimo; que no se avise, no.
  */
 export type RollLinkResult =
-  | { assigned: true; fullRollCode: string }
-  | { assigned: false; reason: "sin-garantia" | "sin-rollos-libres" };
+  | { assigned: true; fullRollCodes: string[] }
+  | { assigned: false; reason: "sin-garantia" }
+  | { assigned: false; reason: "sin-rollos-libres"; fullRollCodes: string[]; faltan: number };
 
 export async function linkRollToSaleItem(
   tx: Tx,
   saleItemId: string,
   productId: string,
+  quantity: number,
   productUnitId?: string | null,
   buyerContactId?: string | null
 ): Promise<RollLinkResult> {
@@ -297,34 +301,47 @@ export async function linkRollToSaleItem(
   });
   if (!config?.warrantyEnabled) return { assigned: false, reason: "sin-garantia" };
 
-  let roll = productUnitId
-    ? await tx.warrantyRoll.findFirst({ where: { unitId: productUnitId, status: "IN_STOCK", saleItemId: null } })
-    : null;
+  const necesarios = productUnitId ? 1 : quantity;
+  const libre = { productId, status: "IN_STOCK" as const, saleItemId: null };
+  // Desempate por código: los rollos de un lote nacen en el mismo instante.
+  const orderBy = [{ createdAt: "asc" as const }, { fullRollCode: "asc" as const }];
 
-  if (!roll && !productUnitId && buyerContactId) {
-    roll = await tx.warrantyRoll.findFirst({
-      where: {
-        productId,
-        status: "IN_STOCK",
-        saleItemId: null,
-        currentLocation: { type: "PUNTO_REVENTA", contactId: buyerContactId },
-      },
-      orderBy: { createdAt: "asc" },
-    });
+  const rolls = productUnitId
+    ? await tx.warrantyRoll.findMany({ where: { ...libre, unitId: productUnitId }, take: 1 })
+    : buyerContactId
+      ? await tx.warrantyRoll.findMany({
+          where: { ...libre, currentLocation: { type: "PUNTO_REVENTA", contactId: buyerContactId } },
+          orderBy,
+          take: necesarios,
+        })
+      : [];
+
+  if (!productUnitId && rolls.length < necesarios) {
+    rolls.push(
+      ...(await tx.warrantyRoll.findMany({
+        where: { ...libre, id: { notIn: rolls.map((r) => r.id) } },
+        orderBy,
+        take: necesarios - rolls.length,
+      }))
+    );
   }
 
-  if (!roll && !productUnitId) {
-    roll = await tx.warrantyRoll.findFirst({
-      where: { productId, status: "IN_STOCK", saleItemId: null },
-      orderBy: { createdAt: "asc" },
-    });
-  }
+  for (const roll of rolls) await marcarRolloVendido(tx, roll, saleItemId);
 
-  // Hay garantía configurada pero no quedó ningún rollo sin vender. La venta
+  // Hay garantía configurada pero no alcanzaron los rollos sin vender. La venta
   // sigue —el stock existe, la mercadería sale— pero quien llama tiene que
   // enterarse, porque el Cliente va a abrir su panel y no va a ver el rollo.
-  if (!roll) return { assigned: false, reason: "sin-rollos-libres" };
+  const fullRollCodes = rolls.map((r) => r.fullRollCode);
+  const faltan = necesarios - rolls.length;
+  if (faltan > 0) return { assigned: false, reason: "sin-rollos-libres", fullRollCodes, faltan };
+  return { assigned: true, fullRollCodes };
+}
 
+async function marcarRolloVendido(
+  tx: Tx,
+  roll: { id: string; fullRollCode: string },
+  saleItemId: string
+): Promise<void> {
   await tx.warrantyRoll.update({
     where: { id: roll.id },
     data: {
@@ -345,8 +362,6 @@ export async function linkRollToSaleItem(
       },
     },
   });
-
-  return { assigned: true, fullRollCode: roll.fullRollCode };
 }
 
 /**
@@ -357,22 +372,36 @@ export async function linkRollToSaleItem(
  * sellable FIFO pool would let two different customers end up holding the
  * same "unique" warranty code, which is worse than leaving it orphaned.
  * No-op if the SaleItem never had a roll assigned.
+ *
+ * `quedan` es para la devolución parcial: cuántas unidades conserva el cliente.
+ * Se liberan solo los rollos que sobran de ese número, primero los que tienen
+ * menos garantías generadas. Devuelve los códigos que había que liberar y no se
+ * pudo, por tener una garantía activa.
  */
-export async function releaseRollForSaleItem(tx: Tx, saleItemId: string): Promise<void> {
-  const roll = await tx.warrantyRoll.findUnique({
+export async function releaseRollForSaleItem(tx: Tx, saleItemId: string, quedan = 0): Promise<string[]> {
+  const rolls = await tx.warrantyRoll.findMany({
     where: { saleItemId },
     include: { installations: { select: { status: true } } },
   });
-  if (!roll) return;
+  const sobran = Math.max(0, rolls.length - quedan);
+  if (sobran === 0) return [];
 
-  const hasActiveInstallation = roll.installations.some((i) => i.status === "ACTIVE");
-  if (hasActiveInstallation) return;
+  const conActiva = rolls.filter((r) => r.installations.some((i) => i.status === "ACTIVE"));
+  const aLiberar = rolls
+    .filter((r) => !conActiva.includes(r))
+    .sort(
+      (a, b) => a.installations.length - b.installations.length || b.fullRollCode.localeCompare(a.fullRollCode)
+    )
+    .slice(0, sobran);
 
-  await tx.warrantyInstallation.deleteMany({ where: { rollId: roll.id, status: "PENDING" } });
-  await tx.warrantyRoll.update({
-    where: { id: roll.id },
-    data: { saleItemId: null, status: "IN_STOCK" },
-  });
+  for (const roll of aLiberar) {
+    await tx.warrantyInstallation.deleteMany({ where: { rollId: roll.id, status: "PENDING" } });
+    await tx.warrantyRoll.update({
+      where: { id: roll.id },
+      data: { saleItemId: null, status: "IN_STOCK" },
+    });
+  }
+  return conActiva.slice(0, sobran - aLiberar.length).map((r) => r.fullRollCode);
 }
 
 /**

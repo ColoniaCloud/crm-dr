@@ -282,7 +282,7 @@ export async function POST(request: Request) {
         items: {
           include: {
             product: true,
-            warrantyRoll: { include: { installations: true } },
+            warrantyRolls: { include: { installations: true } },
           },
         },
         remito: { select: REMITO_SUMMARY_SELECT },

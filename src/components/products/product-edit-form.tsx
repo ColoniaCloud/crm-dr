@@ -15,7 +15,7 @@ import { Check, ChevronDown, Globe, ImagePlus, Plus, Sparkles, Trash2 } from "@/
 import { UsdPriceField, UsdRateNote } from "@/components/products/usd-price-field";
 import { WebLineLogoField } from "@/components/products/web-line-logo-field";
 import { canSeeFactoryCost } from "@/lib/money-visibility";
-import { formatUsd, positive, webPrices } from "@/lib/pricing";
+import { formatUsd, positive, round2, webPrices } from "@/lib/pricing";
 import { similarExistingLine, suggestWebFields, type SuggestedField } from "@/lib/web-catalog-suggest";
 
 /**
@@ -56,6 +56,8 @@ export interface ProductEditable {
   minStock: number;
   listPriceUsd: number | null;
   promoPriceUsd: number | null;
+  /** Dólares por metro lineal. Null = no se vende por metro. */
+  meterPriceUsd: number | null;
   cost: number | null;
   description: string | null;
   imageUrl: string | null;
@@ -132,7 +134,7 @@ const SHADE_OPTIONS = Array.from({ length: 15 }, (_, i) => {
 const EMPTY_STATE = {
   form: {
     name: "", category: "AUTOMOTIVE", subcategory: "", brand: "", sku: "", factoryCode: "", width: "", length: "",
-    shade: "", stock: "0", minStock: "0", listPriceUsd: "", promoPriceUsd: "", cost: "", description: "", imageUrl: "",
+    shade: "", stock: "0", minStock: "0", listPriceUsd: "", promoPriceUsd: "", meterPriceUsd: "", cost: "", description: "", imageUrl: "",
     warrantyEnabled: false, rollWarrantyMonths: "24", installWarrantyMonths: "12", maxInstallations: "15",
     webPublished: false, webPriceAuto: true, webPriceUsd: "", webLine: "", webTier: "", technology: "",
     vlt: "", uvr: "", ir: "", thicknessValue: "", thicknessUnit: "", warrantyYears: "",
@@ -168,6 +170,7 @@ function buildInitialState(data: ProductEditable | null) {
     minStock: String(data.minStock),
     listPriceUsd: data.listPriceUsd != null ? String(data.listPriceUsd) : "",
     promoPriceUsd: data.promoPriceUsd != null ? String(data.promoPriceUsd) : "",
+    meterPriceUsd: data.meterPriceUsd != null ? String(data.meterPriceUsd) : "",
     cost: data.cost != null ? String(data.cost) : "",
     description: data.description ?? "",
     imageUrl: data.imageUrl ?? "",
@@ -286,6 +289,7 @@ export function ProductEditForm({
           minStock: parseInt(form.minStock) || 0,
           listPriceUsd: parseFloat(form.listPriceUsd) || 0,
           promoPriceUsd: form.promoPriceUsd ? parseFloat(form.promoPriceUsd) : null,
+          meterPriceUsd: form.meterPriceUsd ? parseFloat(form.meterPriceUsd) : null,
           cost: form.cost ? parseFloat(form.cost) : null,
           description: form.description || null,
           imageUrl: form.imageUrl || null,
@@ -590,6 +594,14 @@ export function ProductEditForm({
                       : "Si lo cargás, reemplaza al de lista en las ventas y en la web."
                   }
                 />
+                <UsdPriceField
+                  id="meterPriceUsd"
+                  label="Precio por metro (IVA incluido)"
+                  value={form.meterPriceUsd}
+                  onChange={(v) => setForm({ ...form, meterPriceUsd: v })}
+                  placeholder="Opcional"
+                  help={<MeterPriceHelp form={form} />}
+                />
               </div>
               <UsdRateNote />
             </div>
@@ -754,6 +766,18 @@ export function ProductEditForm({
 }
 
 // ── Catálogo de kristallfilm.com ───────────────────────────────────────────────
+/** Ayuda del precio por metro: avisa si faltan medidas y, si no, cuánto sale el metro comprando el rollo. */
+function MeterPriceHelp({ form }: { form: { meterPriceUsd: string; listPriceUsd: string; width: string; length: string } }) {
+  const largo = Number(form.length);
+  // Mismo criterio que faltanMedidasParaMetros() (src/lib/product-medidas.ts, solo servidor).
+  if (Number(form.meterPriceUsd) > 0 && !(Number(form.width) > 0 && largo >= 1)) {
+    return <span className="text-destructive">Cargá el ancho y el largo en «Rollo y stock» para vender por metro.</span>;
+  }
+  const lista = Number(form.listPriceUsd);
+  const referencia = lista > 0 && largo >= 1 ? ` En el rollo entero, el metro sale ${formatUsd(round2(lista / largo))}.` : "";
+  return <>Para vender el rollo fraccionado. Vacío: no se vende por metro.{referencia}</>;
+}
+
 type WebForm = WebFormFields & { brand: string; sku: string; listPriceUsd: string; promoPriceUsd: string; category: string };
 
 /**

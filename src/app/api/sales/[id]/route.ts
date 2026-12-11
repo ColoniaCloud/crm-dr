@@ -52,7 +52,8 @@ export async function GET(
             product: {
               select: { id: true, name: true, category: true, sku: true },
             },
-            warrantyRoll: {
+            warrantyRolls: {
+              orderBy: { fullRollCode: "asc" },
               select: {
                 fullRollCode: true,
                 installations: {
@@ -91,17 +92,15 @@ export async function GET(
       ...sale,
       items: sale.items.map((item) => ({
         ...item,
-        warrantyRoll: item.warrantyRoll
-          ? {
-              fullRollCode: item.warrantyRoll.fullRollCode,
-              installations: esAdmin
-                ? item.warrantyRoll.installations.map(({ activationToken, status }) => ({
-                    status,
-                    activationUrl: linkPublicoDeGarantia(activationToken),
-                  }))
-                : [],
-            }
-          : null,
+        warrantyRolls: item.warrantyRolls.map((roll) => ({
+          fullRollCode: roll.fullRollCode,
+          installations: esAdmin
+            ? roll.installations.map(({ activationToken, status }) => ({
+                status,
+                activationUrl: linkPublicoDeGarantia(activationToken),
+              }))
+            : [],
+        })),
       })),
     });
   } catch (error) {

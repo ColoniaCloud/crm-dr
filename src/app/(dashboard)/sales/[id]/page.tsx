@@ -38,10 +38,11 @@ interface SaleItem {
   /** Copia legible de la etiqueta al momento de vender. Null si no llevó. */
   discountTagLabel: string | null;
   product: { id: string; name: string; category: string | null; sku: string | null };
-  warrantyRoll: {
+  /** Un rollo por unidad vendida. */
+  warrantyRolls: {
     fullRollCode: string;
     installations: { activationUrl: string; status: string }[];
-  } | null;
+  }[];
 }
 
 interface Payment {
@@ -549,20 +550,20 @@ export default function SaleDetailPage() {
         </div>
       ))}
 
-      {sale.status !== "PENDING" && sale.items.some((i) => i.warrantyRoll?.installations.some((inst) => inst.status === "PENDING")) && (
+      {sale.status !== "PENDING" && sale.items.some((i) => i.warrantyRolls.some((r) => r.installations.some((inst) => inst.status === "PENDING"))) && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-green-600" />Garantías — links de activación</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {sale.items.map((item) => {
-              const pending = item.warrantyRoll?.installations.find((i) => i.status === "PENDING");
+            {sale.items.flatMap((item) => item.warrantyRolls.map((roll) => ({ item, roll }))).map(({ item, roll }) => {
+              const pending = roll.installations.find((i) => i.status === "PENDING");
               if (!pending) return null;
               const url = pending.activationUrl;
               return (
-                <div key={item.id} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
+                <div key={roll.fullRollCode} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
                   <div className="min-w-0">
-                    <p className="font-medium truncate">{item.product.name}</p>
+                    <p className="font-medium truncate">{item.product.name} <span className="font-normal text-muted-foreground">· {roll.fullRollCode}</span></p>
                     <p className="text-xs text-muted-foreground truncate">{url}</p>
                   </div>
                   <Button

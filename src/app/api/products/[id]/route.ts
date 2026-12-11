@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/api-auth";
 import { logOperatorAction } from "@/lib/notifications";
-import { completarM2DeRollos, faltanMedidas } from "@/lib/product-medidas";
+import { completarM2DeRollos, faltanMedidas, faltanMedidasParaMetros } from "@/lib/product-medidas";
 import { canSeeFactoryCost, hideFactoryCost } from "@/lib/money-visibility";
 import { parseWebFields, webPublishBlocker } from "@/lib/web-catalog";
 import { parsePriceFields, withPrices } from "@/lib/pricing";
@@ -96,7 +96,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       select: {
         category: true, width: true, length: true, warrantyConfig: { select: { warrantyEnabled: true } },
         brand: true, sku: true, webLine: true, webPublished: true,
-        listPriceUsd: true, promoPriceUsd: true,
+        listPriceUsd: true, promoPriceUsd: true, meterPriceUsd: true,
       },
     });
     if (!actual) return NextResponse.json({ error: "Producto no encontrado" }, { status: 404 });
@@ -128,6 +128,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       length: "length" in productData ? productData.length : actual.length,
     });
     if (falta) return NextResponse.json({ error: falta }, { status: 400 });
+    const tocaMetros = "meterPriceUsd" in prices.data || "width" in productData || "length" in productData;
+    const faltaMetros = tocaMetros && faltanMedidasParaMetros({
+      meterPriceUsd: "meterPriceUsd" in prices.data ? prices.data.meterPriceUsd : actual.meterPriceUsd,
+      width: "width" in productData ? productData.width : actual.width,
+      length: "length" in productData ? productData.length : actual.length,
+    });
+    if (faltaMetros) return NextResponse.json({ error: faltaMetros }, { status: 400 });
 
     const product = await prisma.$transaction(async (tx) => {
       const updated = await tx.product.update({ where: { id }, data: productData });

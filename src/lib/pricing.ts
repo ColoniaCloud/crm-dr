@@ -8,6 +8,10 @@
  * - **Precio web**: por defecto el de lista (o el promocional, con el de lista
  *   tachado). Si se editó a mano, manda ese y en la web no hay promoción.
  *
+ * - **Precio por metro**: en dólares, final, opcional. Lo que se cobra por cada
+ *   metro lineal al fraccionar un rollo. Vacío = no se vende por metro. La
+ *   promoción no lo toca: es un precio aparte.
+ *
  * Las ventas y los presupuestos se registran en PESOS: el precio del producto se
  * convierte con el dólar oficial del BNA (src/lib/exchange-rate.ts). Nunca se
  * suma IVA: pedir factura solo avisa a quien factura (decisión del negocio,
@@ -36,6 +40,7 @@ export function usdToArs(usd: number | null, rate: number | null | undefined): n
 export interface ProductPrices {
   listPriceUsd?: Num;
   promoPriceUsd?: Num;
+  meterPriceUsd?: Num;
   webPriceUsd?: Num;
   webPriceAuto?: boolean;
 }
@@ -86,7 +91,10 @@ export function withPrices<
     ...rest,
     listPriceUsd: positive(product.listPriceUsd),
     promoPriceUsd: positive(product.promoPriceUsd),
+    meterPriceUsd: positive(product.meterPriceUsd),
     price: usdToArs(chargePriceUsd(product), rate),
+    /** Pesos por metro lineal, o null si no se vende por metro. */
+    meterPrice: usdToArs(positive(product.meterPriceUsd), rate),
   };
 }
 
@@ -100,7 +108,9 @@ export function formatArs(n: number): string {
   return n.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
 }
 
-const PRICE_LABELS = { listPriceUsd: "El precio de lista", promoPriceUsd: "El precio promocional" } as const;
+const PRICE_LABELS = { listPriceUsd: "El precio de lista", promoPriceUsd: "El precio promocional", meterPriceUsd: "El precio por metro" } as const;
+
+type ParsedPrices = { listPriceUsd?: number | null; promoPriceUsd?: number | null; meterPriceUsd?: number | null };
 
 /**
  * Saca de un body los precios del producto y los deja listos para Prisma. Lo
@@ -109,11 +119,11 @@ const PRICE_LABELS = { listPriceUsd: "El precio de lista", promoPriceUsd: "El pr
 export function parsePriceFields(
   body: Record<string, unknown>,
   actual: ProductPrices = {},
-): { data: { listPriceUsd?: number | null; promoPriceUsd?: number | null }; error: string | null } {
+): { data: ParsedPrices; error: string | null } {
   // Nombres viejos (en pesos): una pestaña abierta de antes no puede pisar nada.
   for (const viejo of ["price", "webPrice", "legacyPriceArs", "legacyWebPriceArs"]) delete body[viejo];
-  const data: { listPriceUsd?: number | null; promoPriceUsd?: number | null } = {};
-  for (const key of ["listPriceUsd", "promoPriceUsd"] as const) {
+  const data: ParsedPrices = {};
+  for (const key of ["listPriceUsd", "promoPriceUsd", "meterPriceUsd"] as const) {
     if (!(key in body)) continue;
     const v = body[key];
     delete body[key];
@@ -130,7 +140,7 @@ export function parsePriceFields(
   }
   const list = "listPriceUsd" in data ? data.listPriceUsd : positive(actual.listPriceUsd);
   const promo = "promoPriceUsd" in data ? data.promoPriceUsd : positive(actual.promoPriceUsd);
-  if (Object.keys(data).length > 0 && promo && (!list || promo >= list)) {
+  if (("listPriceUsd" in data || "promoPriceUsd" in data) && promo && (!list || promo >= list)) {
     return { data: {}, error: "El precio promocional tiene que ser menor al precio de lista." };
   }
   return { data, error: null };

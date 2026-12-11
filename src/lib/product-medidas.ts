@@ -25,6 +25,20 @@ export function faltanMedidas(datos: {
 }
 
 /**
+ * Un producto que se vende por metro necesita las medidas del rollo: el largo
+ * dice cuántos metros hay para vender y el ancho, los m² de cada corte.
+ */
+export function faltanMedidasParaMetros(datos: {
+  meterPriceUsd: unknown;
+  width: unknown;
+  length: unknown;
+}): string | null {
+  if (!(Number(datos.meterPriceUsd) > 0)) return null;
+  if (Number(datos.width) > 0 && Number(datos.length) >= 1) return null;
+  return "Para vender por metro hay que cargar el ancho y el largo del rollo.";
+}
+
+/**
  * Les pone los m² a los rollos del producto que todavía no los tienen.
  *
  * Es el camino por el que se arreglan los rollos que nacieron antes de que el

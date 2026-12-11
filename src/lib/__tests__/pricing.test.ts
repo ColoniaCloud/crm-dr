@@ -39,7 +39,13 @@ describe("webPrices", () => {
 describe("withPrices", () => {
   it("agrega los pesos que se cobran y esconde las columnas viejas", () => {
     const p = withPrices({ id: "x", listPriceUsd: "100", promoPriceUsd: null, legacyPriceArs: 5, legacyWebPriceArs: 6 }, 1650);
-    expect(p).toEqual({ id: "x", listPriceUsd: 100, promoPriceUsd: null, price: 165000 });
+    expect(p).toEqual({ id: "x", listPriceUsd: 100, promoPriceUsd: null, meterPriceUsd: null, price: 165000, meterPrice: null });
+  });
+  it("el precio por metro va aparte y la promoción no lo toca", () => {
+    const p = withPrices({ listPriceUsd: 200, promoPriceUsd: 150, meterPriceUsd: "9.5" }, 1000);
+    expect(p).toMatchObject({ price: 150000, meterPriceUsd: 9.5, meterPrice: 9500 });
+    expect(parsePriceFields({ meterPriceUsd: "" }).data).toEqual({ meterPriceUsd: null });
+    expect(parsePriceFields({ meterPriceUsd: "abc" }).error).toBeTruthy();
   });
   it("sin cotización el precio en pesos es null, nunca 0", () => {
     expect(withPrices({ listPriceUsd: 100 }, null).price).toBeNull();

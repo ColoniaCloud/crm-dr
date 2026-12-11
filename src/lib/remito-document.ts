@@ -68,7 +68,7 @@ const remitoInclude = {
       items: {
         include: {
           product: { select: { name: true, sku: true, category: true } },
-          warrantyRoll: { select: { fullRollCode: true } },
+          warrantyRolls: { select: { fullRollCode: true }, orderBy: { fullRollCode: "asc" } },
         },
       },
     },
@@ -110,7 +110,8 @@ function liveDocument(r: RemitoWithSale): RemitoDocument {
       sku: i.product.sku,
       category: i.product.category,
       quantity: i.quantity,
-      rollCode: i.warrantyRoll?.fullRollCode ?? null,
+      // Varios rollos en la misma línea van separados por coma.
+      rollCode: i.warrantyRolls.map((r) => r.fullRollCode).join(", ") || null,
     })),
     notes: r.notes,
   };

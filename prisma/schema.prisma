@@ -660,6 +660,9 @@ model Product {
   /// Precio promocional en dólares, final (IVA incluido). Si está y es menor al de lista, es
   /// el que se cobra en las ventas y el que muestra la web (ver src/lib/pricing.ts).
   promoPriceUsd  Decimal?        @db.Decimal(10, 2)
+  /// Precio de venta por metro lineal (a todo el ancho del rollo), en dólares y
+  /// final. Null = este producto no se vende fraccionado.
+  meterPriceUsd  Decimal?        @db.Decimal(10, 2)
   /// Costo landed, en PESOS (lo calcula la recepción de órdenes de compra).
   cost           Decimal?        @db.Decimal(10, 2)
   stock          Int             @default(0)
@@ -923,7 +926,9 @@ model SaleItem {
   tagDiscount      Decimal          @default(0) @db.Decimal(10, 2)
   productUnitId    String?          @unique
   productUnit      ProductUnit?     @relation(fields: [productUnitId], references: [id], onDelete: SetNull)
-  warrantyRoll     WarrantyRoll?
+  /// Un rollo por unidad vendida (línea de 10 = 10 rollos). Las ventas de antes
+  /// de diciembre 2026 tienen uno solo por línea, sea cual sea la cantidad.
+  warrantyRolls    WarrantyRoll[]
   returnItems      SaleReturnItem[]
   costSnapshot     SaleItemCost?
 
@@ -1568,8 +1573,11 @@ model WarrantyRoll {
   lot               WarrantyLot        @relation(fields: [lotId], references: [id], onDelete: Cascade)
   productId         String
   product           Product            @relation(fields: [productId], references: [id])
-  saleItemId        String?            @unique
-  saleItem          SaleItem?          @relation(fields: [saleItemId], references: [id], onDelete: SetNull)
+  saleItemId        String?
+  // `onUpdate: Restrict` no es decorativo: al dejar de ser @unique, Prisma tiene que
+  // rehacer la clave foránea y, sin un cambio en ella, contra MariaDB rehace la de
+  // OTRA tabla (bug) y el db push del deploy falla a mitad de camino.
+  saleItem          SaleItem?          @relation(fields: [saleItemId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   unitId            String?            @unique
   unit              ProductUnit?       @relation(fields: [unitId], references: [id], onDelete: SetNull)
   fullRollCode      String             @unique
@@ -1606,6 +1614,7 @@ model WarrantyRoll {
   // squareMetersUsed por acá es lo que da los m² que quedan en el rollo.
   workOrderItems WorkOrderItem[]
 
+  @@index([saleItemId])
   @@map("warranty_rolls")
 }
 

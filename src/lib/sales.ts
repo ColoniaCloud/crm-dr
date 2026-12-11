@@ -84,6 +84,7 @@ export async function confirmSale(
       tx,
       item.id,
       item.productId,
+      item.quantity,
       item.productUnitId,
       sale.contactId
     );
@@ -92,7 +93,8 @@ export async function confirmSale(
         where: { id: item.productId },
         select: { name: true },
       });
-      sinRollo.push(producto?.name ?? item.productId);
+      const nombre = producto?.name ?? item.productId;
+      sinRollo.push(item.quantity > 1 ? `${nombre} (faltan ${r.faltan} de ${item.quantity})` : nombre);
     }
   }
 
