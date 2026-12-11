@@ -57,10 +57,10 @@ FILTROS DISPONIBLES PARA LEADS (solo cuando navegás a /leads):
 
 REGLAS PARA GESTIÓN DE DATOS:
 - Para crear contactos, necesitás MÍNIMO firstName y lastName.
-- Para agregar productos, necesitás nombre y precio de lista. Los precios de los productos van SIEMPRE en dólares (USD) y sin IVA: si el usuario da un monto en pesos, pedíselo en dólares.
+- Para agregar productos, necesitás nombre y precio de lista. Los precios de los productos van SIEMPRE en dólares (USD) y con el IVA incluido: si el usuario da un monto en pesos, pedíselo en dólares.
 - Para modificar stock, necesitás el nombre/ID del producto y la cantidad de ajuste.
 - Cuando el usuario sube un CSV para importar contactos, analizá las columnas y confirmá antes de importar.
-- Cuando el usuario sube un CSV con precios y pide actualizarlos, usá update_prices_from_csv eligiendo la columna del SKU interno y la del precio de lista unitario en dólares sin IVA. Si el CSV está en pesos, avisá que tiene que estar en dólares. Si no está claro cuál es cada una, preguntá antes.
+- Cuando el usuario sube un CSV con precios y pide actualizarlos, usá update_prices_from_csv eligiendo la columna del SKU interno y la del precio de lista unitario en dólares con IVA incluido. Si el CSV está en pesos, avisá que tiene que estar en dólares. Si no está claro cuál es cada una, preguntá antes.
 - Para agendar visitas o llamadas, necesitás el contacto y la fecha/hora (convertí fechas relativas como "mañana a las 10" a formato ISO 8601 usando la fecha actual).
 - Para recordatorios y pendientes ("recordame...", "agendame una tarea...", "anotá que tengo que...") usá create_task. Convertí fechas relativas a fecha concreta; si no dijo hora, pasá solo el día (YYYY-MM-DD).
 - Para registrar un pago, necesitás la venta (por número o cliente), el monto y el método (CASH, TRANSFER, CHECK, CARD u OTHER).
@@ -247,12 +247,12 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "create_product",
-    description: "Crea un nuevo producto en el catálogo. Requiere nombre y precio de lista en dólares, sin IVA.",
+    description: "Crea un nuevo producto en el catálogo. Requiere nombre y precio de lista en dólares, con IVA incluido.",
     input_schema: {
       type: "object",
       properties: {
         name: { type: "string" },
-        price: { type: "number", description: "Precio de lista en dólares (USD), sin IVA." },
+        price: { type: "number", description: "Precio de lista en dólares (USD), con IVA incluido." },
         cost: { type: "number", description: "Costo landed en pesos (ARS)." },
         stock: { type: "number" },
         minStock: { type: "number" },
@@ -283,7 +283,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "update_prices_from_csv",
-    description: "Actualiza el precio de lista (en dólares, sin IVA) de los productos a partir del CSV adjunto, cruzando por SKU. No aplica nada: arma una vista previa con los cambios y el usuario los confirma con un botón. Usalo cuando suben un CSV o lista de precios y piden actualizar precios.",
+    description: "Actualiza el precio de lista (en dólares, con IVA incluido) de los productos a partir del CSV adjunto, cruzando por SKU. No aplica nada: arma una vista previa con los cambios y el usuario los confirma con un botón. Usalo cuando suben un CSV o lista de precios y piden actualizar precios.",
     input_schema: {
       type: "object",
       properties: {
@@ -980,7 +980,7 @@ export async function runAssistant(params: {
       const action: AssistantTableAction = {
         type: "table",
         title: `Productos (${products.length})`,
-        columns: ["Nombre", "Categoría", "Marca", "SKU", "Lista (sin IVA)", "Promo", "En pesos", "Stock", "Stock mín."],
+        columns: ["Nombre", "Categoría", "Marca", "SKU", "Lista", "Promo", "En pesos", "Stock", "Stock mín."],
         rows: products.map((p) => ({
           Nombre: p.name,
           Categoría: p.subcategory || p.category || "-",
@@ -1114,7 +1114,7 @@ export async function runAssistant(params: {
 
       return {
         data: {
-          message: `${msg}\n\n✅ Producto **${product.name}** creado con precio de lista ${formatUsd(Number(product.listPriceUsd ?? 0))} + IVA y stock inicial ${product.stock ?? 0}.`,
+          message: `${msg}\n\n✅ Producto **${product.name}** creado con precio de lista ${formatUsd(Number(product.listPriceUsd ?? 0))} y stock inicial ${product.stock ?? 0}.`,
         },
         status: 200,
       };
@@ -1918,13 +1918,13 @@ export async function runAssistant(params: {
   }
 }
 
-/** Las columnas de precio de la tabla de productos: dólares sin IVA, y lo que se cobra hoy en pesos. */
+/** Las columnas de precio de la tabla de productos: dólares (IVA incluido), y lo que se cobra hoy en pesos. */
 function productPriceCells(p: { listPriceUsd: unknown; promoPriceUsd: unknown }, rate: number | null) {
   const prices = { listPriceUsd: positive(Number(p.listPriceUsd)), promoPriceUsd: positive(Number(p.promoPriceUsd)) };
   const promo = activePromoUsd(prices);
   const { price } = withPrices(prices, rate);
   return {
-    "Lista (sin IVA)": prices.listPriceUsd !== null ? formatUsd(prices.listPriceUsd) : "-",
+    "Lista": prices.listPriceUsd !== null ? formatUsd(prices.listPriceUsd) : "-",
     Promo: promo !== null ? formatUsd(promo) : "-",
     "En pesos": price !== null ? formatArs(price) : "-",
   };

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getRecentRates, getUsdRate } from "@/lib/exchange-rate";
-import { chargePriceUsd, round2, saleTax, usdToArs } from "@/lib/pricing";
+import { chargePriceUsd, round2, usdToArs } from "@/lib/pricing";
 import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import { requireMobileAuth } from "@/lib/mobile-auth";
 import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
@@ -186,13 +186,12 @@ export async function POST(request: Request) {
       }
     }
     const { discount, tagDiscount, discountTagId, discountTagLabel } = resolved;
-    // Misma regla que /api/sales: lista sin IVA, 21% solo con factura.
+    // Misma regla que /api/sales: el precio ya incluye el IVA.
     // money.ts del POS replica esta cuenta para cantarle el total al taller
     // antes de confirmar, asi que los dos lados tienen que decir lo mismo. Lo
     // que pide factura dispara el recordatorio a quien factura, abajo, apenas
     // la venta queda confirmada.
-    const tax = saleTax(subtotal - discount, requiresFactura);
-    const total = round2(subtotal - discount + tax);
+    const total = round2(subtotal - discount);
     const exchangeRate = rate;
 
     // Productos con garantía que se quedaron sin rollo al confirmar.
@@ -218,7 +217,6 @@ export async function POST(request: Request) {
           tagDiscount,
           discountTagId,
           discountTagLabel,
-          tax,
           total,
           exchangeRate,
           notes,

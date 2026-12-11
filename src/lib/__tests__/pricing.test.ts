@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {}, prismaReal: {} }));
 
-import { chargePriceUsd, parsePriceFields, saleTax, usdToArs, webPrices, withPrices } from "../pricing";
+import { chargePriceUsd, parsePriceFields, usdToArs, webPrices, withPrices } from "../pricing";
 import { fixedListUsd, listUsdFromLegacyArs } from "../usd-price-migration";
 
 describe("lo que se cobra", () => {
-  it("es el precio de lista, sin IVA", () => {
+  it("es el precio de lista", () => {
     expect(chargePriceUsd({ listPriceUsd: 100 })).toBe(100);
   });
   it("con promocional, el promocional", () => {
@@ -20,31 +20,19 @@ describe("lo que se cobra", () => {
   });
 });
 
-describe("saleTax", () => {
-  it("suma el 21 % solo con factura", () => {
-    expect(saleTax(1000, true)).toBe(210);
-    expect(saleTax(1000, false)).toBe(0);
-  });
-});
-
 describe("webPrices", () => {
-  it("con el tilde: lista + IVA", () => {
-    expect(webPrices({ listPriceUsd: 100, webPriceAuto: true })).toEqual({ usd: 121, antes: null });
+  it("por defecto, el precio de lista tal cual (ya incluye IVA)", () => {
+    expect(webPrices({ listPriceUsd: 100, webPriceAuto: true, webPriceUsd: 500 })).toEqual({ usd: 100, antes: null });
   });
-  it("con el tilde ignora el precio cargado a mano", () => {
-    expect(webPrices({ listPriceUsd: 100, webPriceAuto: true, webPriceUsd: 500 })).toEqual({ usd: 121, antes: null });
+  it("con promocional: ese, y el de lista tachado", () => {
+    expect(webPrices({ listPriceUsd: 100, promoPriceUsd: 80, webPriceAuto: true })).toEqual({ usd: 80, antes: 100 });
   });
-  it("sin el tilde: el cargado a mano, tal cual", () => {
-    expect(webPrices({ listPriceUsd: 100, webPriceAuto: false, webPriceUsd: 130 })).toEqual({ usd: 130, antes: null });
+  it("editado para la web manda, sin tachado, aunque haya promocional", () => {
+    expect(webPrices({ listPriceUsd: 100, promoPriceUsd: 80, webPriceAuto: false, webPriceUsd: 130 })).toEqual({ usd: 130, antes: null });
   });
-  it("sin el tilde y vacío: sin precio", () => {
-    expect(webPrices({ listPriceUsd: 100, webPriceAuto: false, webPriceUsd: null })).toBeNull();
-  });
-  it("con promocional: ese + IVA, y el de venta tachado", () => {
-    expect(webPrices({ listPriceUsd: 100, promoPriceUsd: 80, webPriceAuto: true })).toEqual({ usd: 96.8, antes: 121 });
-  });
-  it("no tacha si el precio a mano ya es más bajo que la promoción", () => {
-    expect(webPrices({ listPriceUsd: 100, promoPriceUsd: 80, webPriceAuto: false, webPriceUsd: 90 })).toEqual({ usd: 90, antes: null });
+  it("editado y vacío vuelve al de lista; sin lista no hay precio", () => {
+    expect(webPrices({ listPriceUsd: 100, webPriceAuto: false, webPriceUsd: null })).toEqual({ usd: 100, antes: null });
+    expect(webPrices({ listPriceUsd: 0, webPriceAuto: true })).toBeNull();
   });
 });
 
@@ -76,7 +64,7 @@ describe("parsePriceFields", () => {
 });
 
 describe("conversión de los precios viejos", () => {
-  it("el mismo número en pesos pasa a ser la lista sin IVA", () => {
+  it("el mismo número en pesos pasa a ser la lista", () => {
     expect(listUsdFromLegacyArs(312000, 1650)).toBe(189.09);
   });
   it("corrige lo que se convirtió descontando el IVA, y solo eso", () => {

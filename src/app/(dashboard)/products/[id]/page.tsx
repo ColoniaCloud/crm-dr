@@ -31,7 +31,7 @@ import {
 } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
 import { UsdPriceField, UsdRateNote } from "@/components/products/usd-price-field";
-import { activePromoUsd, chargePriceUsd, formatArs, formatUsd, positive, webPrices, withIva } from "@/lib/pricing";
+import { activePromoUsd, chargePriceUsd, formatArs, formatUsd, positive, webPrices } from "@/lib/pricing";
 import { useCurrency } from "@/contexts/currency-context";
 import { similarExistingLine, suggestWebFields, type SuggestedField } from "@/lib/web-catalog-suggest";
 
@@ -154,7 +154,7 @@ interface ProductDetail {
   length: string | number | null;
   stock: number;
   minStock: number;
-  /** Pesos que se cobran hoy por unidad (sin IVA). Null sin precio o sin cotización. */
+  /** Pesos que se cobran hoy por unidad (IVA incluido). Null sin precio o sin cotización. */
   price: number | null;
   listPriceUsd: number | null;
   promoPriceUsd: number | null;
@@ -577,7 +577,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                   <CardContent className="flex flex-col items-center justify-center text-center py-6">
                     <div className="flex items-center gap-1.5 text-zinc-400 mb-2">
                       <DollarSign size={14} />
-                      <span className="text-xs">Precio de lista (sin IVA)</span>
+                      <span className="text-xs">Precio de lista (IVA incluido)</span>
                     </div>
                     <p className="text-2xl font-bold text-white">
                       {product.listPriceUsd !== null ? formatUsd(product.listPriceUsd) : "Sin precio"}
@@ -591,7 +591,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                   </CardContent>
                 </Card>
               </TooltipTrigger>
-              <TooltipContent>Dólares sin IVA. En pesos, lo que se cobra hoy por unidad sin factura.</TooltipContent>
+              <TooltipContent>Dólares, con el IVA incluido. En pesos, lo que se cobra hoy por unidad.</TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -1056,14 +1056,14 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <UsdPriceField
                   id="listPriceUsd"
-                  label="Precio de lista * (sin IVA)"
+                  label="Precio de lista * (IVA incluido)"
                   value={form.listPriceUsd}
                   onChange={(v) => setForm({ ...form, listPriceUsd: v })}
                   required
                 />
                 <UsdPriceField
                   id="promoPriceUsd"
-                  label="Precio promocional (sin IVA)"
+                  label="Precio promocional (IVA incluido)"
                   value={form.promoPriceUsd}
                   onChange={(v) => setForm({ ...form, promoPriceUsd: v })}
                   placeholder="Opcional"
@@ -1261,7 +1261,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
 type WebForm = typeof EMPTY_WEB_FORM & { brand: string; sku: string; listPriceUsd: string; promoPriceUsd: string; category: string };
 
 /**
- * «Publicar en la web», precio de venta y ficha técnica. Lo que se carga acá es lo
+ * «Publicar en la web», precio para la web y ficha técnica. Lo que se carga acá es lo
  * que muestra kristallfilm.com (y lo que leen Google y Meta), unos minutos
  * después de guardar. Ver src/lib/web-catalog.ts.
  */
@@ -1293,8 +1293,7 @@ function WebCatalogSection<F extends WebForm>({
         ? "Necesita la línea (ej. Klass, Keram X)."
         : null;
   const lista = positive(form.listPriceUsd);
-  // Con el tilde puesto, el campo muestra la cuenta y no se puede tocar.
-  const ventaMostrada = form.webPriceAuto ? (lista !== null ? String(withIva(lista)) : "") : form.webPriceUsd;
+  const listaTexto = lista !== null ? String(lista) : "";
   const enLaWeb = webPrices(form);
 
   return (
@@ -1330,32 +1329,34 @@ function WebCatalogSection<F extends WebForm>({
 
       <UsdPriceField
         id="webPriceUsd"
-        label="Precio de venta (con IVA)"
-        value={ventaMostrada}
+        label="Precio en la web"
+        value={form.webPriceAuto ? listaTexto : form.webPriceUsd}
         onChange={(v) => set({ webPriceUsd: v })}
         disabled={form.webPriceAuto}
-        placeholder={form.webPriceAuto ? "Cargá el precio de lista" : "Vacío: «Consultá el precio»"}
+        placeholder={form.webPriceAuto ? "Cargá el precio de lista" : "Vacío: el de lista"}
         action={
-          <label htmlFor="webPriceAuto" className="flex cursor-pointer items-center gap-1.5 text-xs">
-            <input
-              type="checkbox"
-              id="webPriceAuto"
-              className="h-4 w-4"
-              checked={form.webPriceAuto}
-              onChange={(e) =>
-                // Al destildar, el campo arranca con el valor que se estaba viendo.
-                set({ webPriceAuto: e.target.checked, ...(e.target.checked ? {} : { webPriceUsd: ventaMostrada }) })
-              }
-            />
-            Precio de lista + IVA
-          </label>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (!form.webPriceAuto) return set({ webPriceAuto: true, webPriceUsd: "" });
+              // El campo arranca con el valor que se estaba viendo.
+              set({ webPriceAuto: false, webPriceUsd: listaTexto });
+              requestAnimationFrame(() => document.getElementById("webPriceUsd")?.focus());
+            }}
+          >
+            {form.webPriceAuto ? "Editar precio para la web" : "Usar el precio de lista"}
+          </Button>
         }
         help={
           !enLaWeb
-            ? "Sin precio de venta, la web dice «Consultá el precio»."
+            ? "Sin precio, la web dice «Consultá el precio»."
             : enLaWeb.antes !== null
-              ? `En la web: ${formatUsd(enLaWeb.usd)} (promocional + IVA), con ${formatUsd(enLaWeb.antes)} tachado.`
-              : `En la web: ${formatUsd(enLaWeb.usd)}.`
+              ? `En la web: ${formatUsd(enLaWeb.usd)} (promocional), con ${formatUsd(enLaWeb.antes)} tachado.`
+              : form.webPriceAuto
+                ? "Es el precio de lista."
+                : "Precio propio de la web: no cambia cuando cambiás el de lista ni el promocional."
         }
       />
 

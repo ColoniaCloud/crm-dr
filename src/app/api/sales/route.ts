@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getUsdRate } from "@/lib/exchange-rate";
-import { round2, saleTax } from "@/lib/pricing";
+import { round2 } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
 import { sendNotification, escapeHtml, logOperatorAction, notifyAdmins } from "@/lib/notifications";
 import { notifyNewPurchase } from "@/lib/client-portal";
@@ -164,12 +164,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
     const { discount, tagDiscount, discountTagId, discountTagLabel } = resolved;
-    // El precio de lista va SIN IVA (diciembre 2026): el 21% se suma acá, sobre
-    // la base neta de descuentos, y solo si la venta pide factura.
-    // `requiresFactura` además dispara el recordatorio a quien factura
+    // El precio de lista ya incluye el IVA: el total es el mismo con o sin
+    // factura. `requiresFactura` solo dispara el recordatorio a quien factura
     // (src/lib/factura-notify.ts) al confirmarse la venta.
-    const tax = saleTax(subtotal - discount, requiresFactura);
-    const total = round2(subtotal - discount + tax);
+    const total = round2(subtotal - discount);
     // La venta queda en pesos; la cotización se guarda para poder explicarla.
     const exchangeRate = (await getUsdRate())?.venta ?? null;
 
@@ -215,7 +213,6 @@ export async function POST(request: Request) {
           tagDiscount,
           discountTagId,
           discountTagLabel,
-          tax,
           total,
           exchangeRate,
           notes,

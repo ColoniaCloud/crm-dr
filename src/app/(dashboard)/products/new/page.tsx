@@ -367,14 +367,14 @@ export default function NewProductPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <UsdPriceField
                   id="listPriceUsd"
-                  label="Precio de lista * (sin IVA)"
+                  label="Precio de lista * (IVA incluido)"
                   value={form.listPriceUsd}
                   onChange={(v) => setForm({ ...form, listPriceUsd: v })}
                   required
                 />
                 <UsdPriceField
                   id="promoPriceUsd"
-                  label="Precio promocional (sin IVA)"
+                  label="Precio promocional (IVA incluido)"
                   value={form.promoPriceUsd}
                   onChange={(v) => setForm({ ...form, promoPriceUsd: v })}
                   placeholder="Opcional"

@@ -36,7 +36,7 @@ interface Line {
 }
 
 const ECONOMICO: Line[] = [
-  { key: "ventas", label: "Ventas", hint: "Confirmadas o entregadas, por fecha de la venta. Incluye IVA si se facturó." },
+  { key: "ventas", label: "Ventas", hint: "Confirmadas o entregadas, por fecha de la venta. Incluye el IVA." },
   { key: "devoluciones", label: "Devoluciones", sign: "−" },
   { key: "ventasNetas", label: "Ventas netas", sign: "=" },
   { key: "costoVendido", label: "Costo de lo vendido", sign: "−", hint: "Costo landed de la mercadería, al momento de confirmar cada venta." },

@@ -655,9 +655,9 @@ model Product {
   /// salvo la conversión a dólares (src/lib/usd-price-migration.ts); queda como
   /// respaldo de lo que había. El precio vigente es `listPriceUsd`.
   legacyPriceArs Decimal         @default(0) @map("price") @db.Decimal(10, 2)
-  /// Precio de lista en dólares, SIN IVA. Null = todavía sin convertir o sin precio.
+  /// Precio de lista en dólares, final (IVA incluido). Null = todavía sin convertir o sin precio.
   listPriceUsd   Decimal?        @db.Decimal(10, 2)
-  /// Precio promocional en dólares, SIN IVA. Si está y es menor al de lista, es
+  /// Precio promocional en dólares, final (IVA incluido). Si está y es menor al de lista, es
   /// el que se cobra en las ventas y el que muestra la web (ver src/lib/pricing.ts).
   promoPriceUsd  Decimal?        @db.Decimal(10, 2)
   /// Costo landed, en PESOS (lo calcula la recepción de órdenes de compra).
@@ -674,9 +674,9 @@ model Product {
   // ── Catálogo de kristallfilm.com (ver src/lib/web-catalog.ts) ──
   // La web publica solo los productos de marca Kristall con webPublished.
   webPublished      Boolean  @default(false)
-  /// Precio de venta de la web: true = precio de lista + IVA, calculado.
+  /// Precio de la web: true = el de lista.
   webPriceAuto      Boolean  @default(true)
-  /// Precio de venta en dólares CON IVA, cargado a mano. Solo cuenta con webPriceAuto en false.
+  /// Precio en dólares editado a mano para la web. Solo cuenta con webPriceAuto en false.
   webPriceUsd       Decimal? @db.Decimal(10, 2)
   /// LEGADO: el precio web en pesos de antes de diciembre 2026 (ver legacyPriceArs).
   legacyWebPriceArs Decimal? @map("webPrice") @db.Decimal(10, 2)
@@ -767,7 +767,7 @@ model PriceTier {
   tierType  String // PACK | VOLUME
   minQty    Int
   price     Decimal  @db.Decimal(10, 2) // PACK: total pack price, VOLUME: per-unit price
-  /// "USD" (sin IVA). Null = cargado en pesos, antes de la conversión a dólares.
+  /// "USD". Null = cargado en pesos, antes de la conversión a dólares.
   currency  String?  @db.VarChar(3)
   createdAt DateTime @default(now())
 

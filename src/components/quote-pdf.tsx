@@ -24,7 +24,6 @@ export interface QuotePDFData {
   total: number | string;
   tax?: number | string;
   requiresFactura?: boolean;
-  /** Null o ausente = presupuesto de antes de los precios en dólares: el IVA iba adentro. */
   exchangeRate?: number | string | null;
   notes?: string | null;
   items: Array<{
@@ -180,7 +179,7 @@ export async function generateQuotePDF(quote: QuotePDFData): Promise<jsPDF> {
   doc.setFontSize(9);
   doc.setTextColor(150, 100, 0);
   doc.text(
-    quote.exchangeRate == null
+    !conIva
       ? "Los precios expresados en la lista incluyen el IVA (21%)."
       : "Los precios unitarios no incluyen IVA (21%).",
     margin,

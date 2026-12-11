@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
-import { round2, saleTax } from "@/lib/pricing";
+import { round2 } from "@/lib/pricing";
 import { Plus, Trash2, AlertTriangle, Send, ChevronRight, CreditCard, Tag, PackageCheck, CheckCircle2, Save } from "@/components/icons";
 import { ContactSearchSelect, ProductSearchSelect } from "@/components/contact-search-select";
 import { buildInstallmentSchedule, PLAN_FREQUENCY_LABEL, type PlanFrequency } from "@/lib/account-calc";
@@ -47,7 +47,7 @@ interface Sale {
   remito: { signedAt: string | null } | null;
 }
 
-/** `price`: pesos por unidad, sin IVA, al dólar del día (src/lib/pricing.ts). */
+/** `price`: pesos por unidad, IVA incluido, al dólar del día (src/lib/pricing.ts). */
 interface Product { id: string; name: string; price: number | null; listPriceUsd: number | null; promoPriceUsd: number | null; stock: number; }
 interface ContactDiscountTag { id: string; code: string; name: string; type: string; value: string; active: boolean; }
 /** Una etiqueta tal como la devuelven /api/discount-tags y product-tags (value numerico). */
@@ -290,11 +290,9 @@ function SalesPage() {
     const subtotal = form.items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const tagTotal = perLine.reduce((s, l) => s + l.tagDiscount, 0);
     const split = splitDiscount(tagTotal, form.discount, subtotal);
-    // Igual que el servidor: lista sin IVA, 21% aparte solo con factura.
-    const neto = subtotal - split.discount;
-    const tax = saleTax(neto, form.requiresFactura);
-    return { subtotal, perLine, ...split, tax, total: round2(neto + tax) };
-  }, [form.items, form.discount, form.requiresFactura, lineTags]);
+    // Igual que el servidor: el precio ya incluye el IVA, no se suma nada.
+    return { subtotal, perLine, ...split, total: round2(subtotal - split.discount) };
+  }, [form.items, form.discount, lineTags]);
 
   /** El escalafón que el cliente elegido tiene en su ficha. */
   const tierDelCliente = Object.values(productTags).find((t) => t?.level != null) ?? null;
@@ -706,9 +704,6 @@ function SalesPage() {
                 {totals.manualDiscount > 0 && (
                   <p className="text-sm text-muted-foreground">Descuento a mano: −{formatCurrency(totals.manualDiscount)}</p>
                 )}
-                {totals.tax > 0 && (
-                  <p className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(totals.tax)}</p>
-                )}
                 <p className="text-lg font-bold">Total: {formatCurrency(totals.total)}</p>
                 {form.discount > 0 && totals.manualDiscount < form.discount && (
                   <p className="text-xs text-destructive">
@@ -731,8 +726,8 @@ function SalesPage() {
             <div className="flex items-center gap-2 rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {form.requiresFactura
-                ? "Se suma el IVA (21%) al total. Al confirmar la venta le llega el aviso a quien factura."
-                : "Precios de lista en pesos al dólar Banco Nación de hoy, sin IVA. Si pide factura se suma el 21%."}
+                ? "El total no cambia: los precios ya incluyen el IVA. Al confirmar la venta le llega el aviso a quien factura."
+                : "Precios de lista en pesos al dólar Banco Nación de hoy, con el IVA incluido."}
             </div>
             {/* Qué pasa con la venta además de crearla. Todo se resuelve en el
                 mismo request (ver `action` en POST /api/sales). */}

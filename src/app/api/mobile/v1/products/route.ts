@@ -26,7 +26,7 @@ type ConPrecio = { id: string; listPriceUsd: unknown; promoPriceUsd: unknown };
 
 /**
  * El POS trabaja en pesos: `price` es el precio en dólares del producto (el
- * promocional si hay, sin IVA) llevado a la cotización del día. Uno sin precio
+ * promocional si hay, IVA incluido) llevado a la cotización del día. Uno sin precio
  * va en 0, como siempre; la venta lo rechaza (POST /sales).
  */
 function serializeProduct<T extends ConPrecio>({ listPriceUsd, promoPriceUsd, ...product }: T, rate: number) {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getUsdRate } from "@/lib/exchange-rate";
-import { round2, saleTax } from "@/lib/pricing";
+import { round2 } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
 import { logOperatorAction, notifyAdmins, escapeHtml } from "@/lib/notifications";
 import { z } from "zod";
@@ -87,10 +87,9 @@ export async function POST(request: Request) {
     // Descuentos a mano por ítem + el escalafón del cliente (src/lib/quote-calc.ts).
     const { items: processedItems, subtotal, tagDiscount, discountTagLabel } =
       await calcQuote(contactId, items, applyTier);
-    // Igual que las ventas: lista sin IVA y 21% aparte solo con factura. El
+    // Igual que las ventas: el precio de lista ya incluye el IVA. El
     // presupuesto tiene que prometer el mismo numero que despues se cobra.
-    const tax = saleTax(subtotal - tagDiscount, requiresFactura);
-    const total = round2(subtotal - tagDiscount + tax);
+    const total = round2(subtotal - tagDiscount);
     const exchangeRate = (await getUsdRate())?.venta ?? null;
 
     const quote = await prisma.quote.create({
@@ -101,7 +100,6 @@ export async function POST(request: Request) {
         discount: tagDiscount,
         tagDiscount,
         discountTagLabel,
-        tax,
         total,
         exchangeRate,
         requiresFactura: requiresFactura || false,

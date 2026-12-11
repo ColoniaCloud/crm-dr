@@ -111,7 +111,7 @@ export async function GET(
         width: product.width ? Number(product.width) : null,
         length: product.length ? Number(product.length) : null,
         imageUrl: product.imageUrl,
-        /** Precio de lista en pesos (dólar BNA del día), sin IVA. Igual para todos. */
+        /** Precio de lista en pesos (dólar BNA del día), IVA incluido. Igual para todos. */
         precioLista,
         /** Lo que le sale a ESTE contacto. Igual al de lista si no lleva descuento. */
         precioConDescuento: round2(base - descuento),
@@ -138,8 +138,8 @@ export async function GET(
        * lista sin explicar por qué.
        */
       conDescuento: items.filter((i) => i.descuento > 0).length,
-      /** Para el pie: desde diciembre 2026 la lista va sin IVA. Ver /api/sales. */
-      ivaIncluido: false,
+      /** Para el pie: el precio de lista es final. Ver src/lib/pricing.ts. */
+      ivaIncluido: true,
     });
   } catch (error) {
     log.error({ err: error }, "Error fetching reseller prices");

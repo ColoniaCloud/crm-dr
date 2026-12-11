@@ -1,6 +1,6 @@
 import { activePromoUsd, formatArs, formatUsd } from "@/lib/pricing";
 
-/** El precio de un producto en un listado: dólares (sin IVA) y abajo los pesos de hoy. */
+/** El precio de un producto en un listado: dólares (IVA incluido) y abajo los pesos de hoy. */
 export function ProductPrice({
   product,
 }: {

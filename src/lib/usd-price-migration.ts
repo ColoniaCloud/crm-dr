@@ -11,10 +11,8 @@ const log = createLogger("lib/usd-price-migration");
  * sola la primera vez que se leen productos después del deploy (el deploy del
  * VPS solo hace `db push`, no tiene un paso para scripts) y no vuelve a correr.
  *
- * Lista = pesos ÷ dólar BNA: el número que estaba cargado pasa a ser el precio
- * sin IVA, aunque antes lo incluyera (decisión del negocio, 2026-12-09). El
- * precio web fijado a mano ya era final: solo se divide por el dólar y queda
- * como precio de venta manual. Los pesos originales no se borran: siguen en
+ * Lista = pesos ÷ dólar BNA, el precio final con IVA. El precio web viejo no se
+ * convierte: la web arranca mostrando el de lista. Los pesos originales no se borran: siguen en
  * `legacyPriceArs` / `legacyWebPriceArs`.
  *
  * Es segura de repetir y de correr dos veces a la vez: cada fila se convierte
@@ -68,13 +66,39 @@ async function fixFirstConversion(): Promise<void> {
   });
 }
 
+const WEB_RESET_KEY = "migration.web-price-follows-list";
+
+/**
+ * Los precios web a mano se cargaron cuando a la lista se le sumaba el IVA.
+ * Una sola vez por base, vuelven todos al de lista (decisión del negocio,
+ * 2026-12-11). Los valores que había quedan guardados en la marca.
+ */
+async function resetManualWebPrices(): Promise<void> {
+  if (await prisma.setting.findUnique({ where: { key: WEB_RESET_KEY } })) return;
+  await prisma.$transaction(async (tx) => {
+    const manual = await tx.product.findMany({
+      where: { OR: [{ webPriceAuto: false }, { webPriceUsd: { not: null } }] },
+      select: { id: true, sku: true, webPriceAuto: true, webPriceUsd: true },
+    });
+    // Primero la marca: si dos corren a la vez, la segunda choca acá y no repite.
+    await tx.setting.create({
+      data: { key: WEB_RESET_KEY, value: JSON.stringify({ at: new Date().toISOString(), before: manual }) },
+    });
+    await tx.product.updateMany({
+      where: { id: { in: manual.map((p) => p.id) } },
+      data: { webPriceAuto: true, webPriceUsd: null },
+    });
+  });
+}
+
 async function convert(): Promise<void> {
   // Antes de convertir: así solo alcanza a lo que convirtió la versión anterior.
   await fixFirstConversion();
+  await resetManualWebPrices();
   const [products, tiers, discounts] = await Promise.all([
     prisma.product.findMany({
       where: { listPriceUsd: null, legacyPriceArs: { gt: 0 }, promoPriceUsd: null, webPriceUsd: null },
-      select: { id: true, legacyPriceArs: true, legacyWebPriceArs: true },
+      select: { id: true, legacyPriceArs: true },
     }),
     prisma.priceTier.findMany({ where: { currency: null }, select: { id: true, price: true } }),
     prisma.productDiscount.findMany({ where: { currency: null, type: "FIXED" }, select: { id: true, value: true } }),
@@ -91,9 +115,6 @@ async function convert(): Promise<void> {
       where: { id: p.id, listPriceUsd: null },
       data: {
         listPriceUsd: listUsdFromLegacyArs(Number(p.legacyPriceArs), rate),
-        ...(p.legacyWebPriceArs != null
-          ? { webPriceAuto: false, webPriceUsd: round2(Number(p.legacyWebPriceArs) / rate) }
-          : {}),
       },
     });
   }

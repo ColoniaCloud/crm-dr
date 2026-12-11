@@ -298,7 +298,7 @@ export default function QuoteDetailPage() {
             <p className="text-xl font-bold">Total: {formatCurrency(quote.total)}</p>
             <div className="flex items-center justify-end gap-2 mt-3 rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              {quote.exchangeRate === null
+              {!(quote.requiresFactura && Number(quote.tax) > 0)
                 ? "Los precios expresados en la lista incluyen el IVA (21%)."
                 : "Los precios unitarios no incluyen IVA (21%)."}
             </div>

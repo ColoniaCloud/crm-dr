@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
-import { round2, saleTax } from "@/lib/pricing";
+import { round2 } from "@/lib/pricing";
 import { calcItemTagDiscount, describeTag, resumenDescuentos, tagOverPromo } from "@/lib/discount-tag-calc";
 import { Plus, FileText, Trash2, Download, Send, Mail, AlertTriangle, ChevronRight } from "@/components/icons";
 import { downloadQuotePDF, getQuotePDFBase64 } from "@/components/quote-pdf";
@@ -40,7 +40,7 @@ interface Quote {
 interface Product {
   id: string;
   name: string;
-  /** Pesos por unidad, sin IVA, al dólar del día. */
+  /** Pesos por unidad, IVA incluido, al dólar del día. */
   price: number | null;
   listPriceUsd: number | null;
   promoPriceUsd: number | null;
@@ -289,7 +289,6 @@ function QuotesPageInner() {
   });
   const tierDiscount = round2(lineDiscounts.reduce((s, l) => s + l.tagDiscount, 0));
   const clientTier = Object.values(productTags).find(Boolean) ?? null;
-  const iva = saleTax(subtotal - tierDiscount, form.requiresFactura);
 
   return (
     <div className="space-y-6">
@@ -372,7 +371,7 @@ function QuotesPageInner() {
 
             <div className="flex gap-4 items-end flex-wrap">
               <div className="space-y-1">
-                {(iva > 0 || tierDiscount > 0) && (
+                {tierDiscount > 0 && (
                   <div className="text-sm text-muted-foreground">Subtotal: {formatCurrency(subtotal)}</div>
                 )}
                 {tierDiscount > 0 && (
@@ -380,8 +379,7 @@ function QuotesPageInner() {
                     {resumenDescuentos(lineDiscounts)}: −{formatCurrency(tierDiscount)}
                   </div>
                 )}
-                {iva > 0 && <div className="text-sm text-muted-foreground">IVA (21%): {formatCurrency(iva)}</div>}
-                <div className="text-lg font-bold">Total: {formatCurrency(round2(subtotal - tierDiscount + iva))}</div>
+                <div className="text-lg font-bold">Total: {formatCurrency(round2(subtotal - tierDiscount))}</div>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -396,7 +394,7 @@ function QuotesPageInner() {
             </div>
             <div className="flex items-center gap-2 rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              Precios de lista en pesos al dólar Banco Nación de hoy, sin IVA. Si pide factura se suma el 21%.
+              Precios de lista en pesos al dólar Banco Nación de hoy, con el IVA incluido. El total es el mismo con o sin factura.
             </div>
 
             <div className="flex gap-2">

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { round2, saleTax } from "@/lib/pricing";
+import { round2 } from "@/lib/pricing";
+import { calcTax } from "@/lib/utils";
 import { requireRole } from "@/lib/api-auth";
 import { calcQuote } from "@/lib/quote-calc";
 import { createLogger } from "@/lib/logger";
@@ -59,16 +60,19 @@ export async function PUT(
     void _l;
 
     if (items) {
-      // Los de la regla nueva (con cotización guardada) llevan el 21% solo con factura.
+      // El precio ya incluye el IVA. Solo lo siguen sumando los presupuestos que
+      // se emitieron así (diciembre 2026): sus precios estaban sin IVA.
       const guardado = await prisma.quote.findUnique({
         where: { id },
-        select: { contactId: true, exchangeRate: true, requiresFactura: true },
+        select: { contactId: true, exchangeRate: true, requiresFactura: true, tax: true },
       });
       if (!guardado) return NextResponse.json({ error: "Quote not found" }, { status: 404 });
       const { items: processedItems, subtotal, tagDiscount, discountTagLabel } =
         await calcQuote(guardado.contactId, items, applyTier !== false);
       const tax = guardado.exchangeRate != null
-        ? saleTax(subtotal - tagDiscount, quoteData.requiresFactura ?? guardado.requiresFactura)
+        ? Number(guardado.tax) > 0 && (quoteData.requiresFactura ?? guardado.requiresFactura)
+          ? calcTax(subtotal - tagDiscount)
+          : 0
         : Number(quoteData.tax ?? 0);
       const total = round2(subtotal - tagDiscount + tax);
 
@@ -166,8 +170,8 @@ export async function POST(
           discount: quote.discount,
           tagDiscount: quote.tagDiscount,
           discountTagLabel: quote.discountTagLabel,
-          // Se cobra lo que el presupuesto prometio, con su IVA si pidio
-          // factura. Los de antes de los precios en dolares (sin cotizacion
+          // Se cobra lo que el presupuesto prometio: los nuevos no suman IVA
+          // (tax 0) y los que lo sumaban lo conservan. Los de antes de los precios en dolares (sin cotizacion
           // guardada) tenian el IVA adentro del precio: a esos no se les suma.
           tax,
           total: Number(quote.subtotal) - Number(quote.discount) + tax,

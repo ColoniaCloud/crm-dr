@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { ensureUsdPrices } from "@/lib/usd-price-migration";
 
 /**
- * Actualización del precio de lista (en dólares, sin IVA) desde un CSV,
+ * Actualización del precio de lista (en dólares, IVA incluido) desde un CSV,
  * cruzando por SKU.
  *
  * Se hace en dos pasos: el asistente arma la vista previa con

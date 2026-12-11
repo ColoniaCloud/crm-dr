@@ -21,8 +21,7 @@ import { ensureUsdPrices } from "@/lib/usd-price-migration";
  * No se publica la descripción del CRM: es texto interno («Cargar precio y
  * activar», notas del equipo). Los textos de la web siguen siendo editoriales.
  *
- * Precio: en dólares y final con IVA (el «precio de venta» de la ficha: lista +
- * 21 %, o el que se cargó a mano). Con promoción, `usd` es el promocional y
+ * Precio: en dólares y final con IVA: el de lista, o el editado para la web. Con promoción, `usd` es el promocional y
  * `usdAntes` el que va tachado. La web lo muestra en pesos con `cotizacion`.
  * Sin precio no se publica (la web dice «Consultá el precio»). Ver pricing.ts.
  */
@@ -153,7 +152,7 @@ export function parseWebFields(body: Record<string, unknown>): { data: WebFieldD
         case "webPriceUsd": {
           if (v === null || v === "") { data[key] = null; break; }
           const n = Number(v);
-          if (!Number.isFinite(n) || n <= 0) throw new Error("El precio de venta tiene que ser mayor a cero, o quedar vacío.");
+          if (!Number.isFinite(n) || n <= 0) throw new Error("El precio para la web tiene que ser mayor a cero, o quedar vacío.");
           data[key] = round2(n);
           break;
         }

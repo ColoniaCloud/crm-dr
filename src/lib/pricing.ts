@@ -1,20 +1,20 @@
 /**
  * Los precios del sistema, en un solo lugar (desde diciembre 2026):
  *
- * - **Precio de lista**: en dólares, SIN IVA. Es el precio del rollo.
- * - **Precio promocional**: en dólares, SIN IVA, opcional. Si es menor al de
- *   lista lo reemplaza: en las ventas del CRM y del POS, y en la web.
- * - **Precio de venta**: el de la web, en dólares y CON IVA. Por defecto es
- *   lista + 21 %; con el tilde apagado se carga a mano.
+ * - **Precio de lista**: en dólares, FINAL, con el IVA adentro. Es el precio del
+ *   rollo, con o sin factura.
+ * - **Precio promocional**: en dólares, también final, opcional. Si es menor al
+ *   de lista lo reemplaza: en las ventas del CRM y del POS, y en la web.
+ * - **Precio web**: por defecto el de lista (o el promocional, con el de lista
+ *   tachado). Si se editó a mano, manda ese y en la web no hay promoción.
  *
  * Las ventas y los presupuestos se registran en PESOS: el precio del producto se
- * convierte con el dólar oficial del BNA (src/lib/exchange-rate.ts). El 21 % se
- * suma aparte y solo si el cliente pide factura.
+ * convierte con el dólar oficial del BNA (src/lib/exchange-rate.ts). Nunca se
+ * suma IVA: pedir factura solo avisa a quien factura (decisión del negocio,
+ * 2026-12-11). Las ventas y presupuestos de antes con `tax` > 0 lo conservan.
  *
  * Sin dependencias de servidor: lo usan también las pantallas.
  */
-
-export const IVA_RATE = 0.21;
 
 export const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -25,10 +25,6 @@ export function positive(v: Num): number | null {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-export function withIva(n: number): number {
-  return round2(n * (1 + IVA_RATE));
 }
 
 /** Pesos enteros. Null si falta el precio o la cotización. */
@@ -51,39 +47,32 @@ export function activePromoUsd(p: ProductPrices): number | null {
   return list !== null && promo !== null && promo < list ? promo : null;
 }
 
-/** Lo que se cobra por unidad en una venta, en dólares y sin IVA. */
+/** Lo que se cobra por unidad en una venta, en dólares, IVA incluido. */
 export function chargePriceUsd(p: ProductPrices): number | null {
   return activePromoUsd(p) ?? positive(p.listPriceUsd);
 }
 
-/** El precio de venta de la web (USD con IVA), sin contar la promoción. */
-export function webPriceUsd(p: ProductPrices): number | null {
-  if (p.webPriceAuto === false) return positive(p.webPriceUsd);
-  const list = positive(p.listPriceUsd);
-  return list === null ? null : withIva(list);
+/** El precio editado a mano para la web, o null si usa el de lista. Vacío = el de lista. */
+export function customWebPriceUsd(p: ProductPrices): number | null {
+  return p.webPriceAuto === false ? positive(p.webPriceUsd) : null;
 }
 
 /**
  * Lo que muestra la web: `usd` es lo que se paga y `antes` el precio tachado, si
- * hay promoción. La promoción se compara con el precio de venta vigente: si a
- * mano se puso uno más bajo, no se tacha nada.
+ * hay promoción. Con un precio editado para la web, se muestra ese solo.
  */
 export function webPrices(p: ProductPrices): { usd: number; antes: number | null } | null {
-  const venta = webPriceUsd(p);
-  if (venta === null) return null;
+  const custom = customWebPriceUsd(p);
+  if (custom !== null) return { usd: custom, antes: null };
+  const list = positive(p.listPriceUsd);
+  if (list === null) return null;
   const promo = activePromoUsd(p);
-  const promoFinal = promo === null ? null : withIva(promo);
-  return promoFinal !== null && promoFinal < venta ? { usd: promoFinal, antes: venta } : { usd: venta, antes: null };
-}
-
-/** IVA de una venta o presupuesto: 21 % de la base neta de descuentos, solo con factura. */
-export function saleTax(netBase: number, requiresFactura: boolean | undefined): number {
-  return requiresFactura && netBase > 0 ? round2(netBase * IVA_RATE) : 0;
+  return promo !== null ? { usd: promo, antes: list } : { usd: list, antes: null };
 }
 
 /**
  * Los precios de un producto tal como salen por las APIs del CRM. `price` son
- * los PESOS que se cobran hoy por unidad (sin IVA): es lo que toman las ventas,
+ * los PESOS que se cobran hoy por unidad (IVA incluido): es lo que toman las ventas,
  * los presupuestos y el POS. Null si no hay precio o cotización.
  */
 export function withPrices<
