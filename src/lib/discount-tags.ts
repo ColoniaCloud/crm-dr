@@ -195,6 +195,8 @@ export interface SaleLineInput {
    * manda el acuerdo; `null` = se eligió explícitamente "Sin descuento".
    */
   discountTagId?: string | null;
+  /** Venta por metro: los escalafones no se aplican (decisión del 2026-12-11). */
+  sinEscalafon?: boolean;
 }
 
 /** Lo que se guarda en cada `SaleItem`. */
@@ -316,6 +318,10 @@ export async function resolveSaleDiscount(
   const resolved: ResolvedLineDiscount[] = [];
   let overridden = false;
   for (const line of lines) {
+    if (line.sinEscalafon) {
+      resolved.push({ discountTagId: null, discountTagLabel: null, tagDiscount: 0 });
+      continue;
+    }
     const override = line.discountTagId ? overrides.get(line.discountTagId) ?? null : null;
     const automatica = resolveLineTag(descuentos, line.productId, null);
 

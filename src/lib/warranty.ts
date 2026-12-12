@@ -302,7 +302,8 @@ export async function linkRollToSaleItem(
   if (!config?.warrantyEnabled) return { assigned: false, reason: "sin-garantia" };
 
   const necesarios = productUnitId ? 1 : quantity;
-  const libre = { productId, status: "IN_STOCK" as const, saleItemId: null };
+  // Nunca un corte: esos nacen vendidos y, si vuelven, quedan anulados.
+  const libre = { productId, status: "IN_STOCK" as const, saleItemId: null, parentRollId: null };
   // Desempate por código: los rollos de un lote nacen en el mismo instante.
   const orderBy = [{ createdAt: "asc" as const }, { fullRollCode: "asc" as const }];
 
@@ -377,8 +378,17 @@ async function marcarRolloVendido(
  * Se liberan solo los rollos que sobran de ese número, primero los que tienen
  * menos garantías generadas. Devuelve los códigos que había que liberar y no se
  * pudo, por tener una garantía activa.
+ *
+ * Los cortes de una venta por metro no vuelven a stock: si la venta se anula se
+ * borran (los metros vuelven al rollo abierto) y si se devuelven ya entregados
+ * (`devolucion`) quedan anulados — el pedazo no se vuelve a pegar al rollo.
  */
-export async function releaseRollForSaleItem(tx: Tx, saleItemId: string, quedan = 0): Promise<string[]> {
+export async function releaseRollForSaleItem(
+  tx: Tx,
+  saleItemId: string,
+  quedan = 0,
+  opciones: { devolucion?: boolean } = {}
+): Promise<string[]> {
   const rolls = await tx.warrantyRoll.findMany({
     where: { saleItemId },
     include: { installations: { select: { status: true } } },
@@ -395,6 +405,16 @@ export async function releaseRollForSaleItem(tx: Tx, saleItemId: string, quedan 
     .slice(0, sobran);
 
   for (const roll of aLiberar) {
+    if (roll.parentRollId) {
+      if (opciones.devolucion) {
+        await tx.warrantyInstallation.updateMany({ where: { rollId: roll.id, status: "PENDING" }, data: { status: "VOIDED" } });
+        await tx.warrantyRoll.update({ where: { id: roll.id }, data: { saleItemId: null, status: "VOIDED" } });
+      } else {
+        await tx.warrantyInstallation.deleteMany({ where: { rollId: roll.id } });
+        await tx.warrantyRoll.delete({ where: { id: roll.id } });
+      }
+      continue;
+    }
     await tx.warrantyInstallation.deleteMany({ where: { rollId: roll.id, status: "PENDING" } });
     await tx.warrantyRoll.update({
       where: { id: roll.id },
@@ -465,11 +485,16 @@ const DEFAULT_MAX_INSTALLATIONS = 15;
  * - `maxInstallations: null` en la config: sin límite (el operador lo dejó vacío).
  * - Sin config: 15, como siempre.
  */
-export function limiteDeInstalaciones(product: {
-  category: ProductCategory;
-  warrantyConfig: { maxInstallations: number | null } | null;
-}): number {
+export function limiteDeInstalaciones(
+  product: {
+    category: ProductCategory;
+    warrantyConfig: { maxInstallations: number | null } | null;
+  },
+  /** El tope propio del rollo (los cortes de una venta por metro lo traen). */
+  topeDelRollo?: number | null
+): number {
   if (product.category === "ARCHITECTURAL") return Infinity;
+  if (topeDelRollo != null) return topeDelRollo;
   if (!product.warrantyConfig) return DEFAULT_MAX_INSTALLATIONS;
   return product.warrantyConfig.maxInstallations ?? Infinity;
 }
@@ -602,7 +627,7 @@ export async function createAdditionalInstallation(
       return { ok: false as const, error: "Este rollo ya no admite más instalaciones", status: 400 };
     }
 
-    const maxInstallations = limiteDeInstalaciones(roll.product);
+    const maxInstallations = limiteDeInstalaciones(roll.product, roll.maxInstallations);
     const nextNumber = roll.installations.length + 1;
 
     // **El rubro no se pregunta: se deriva del producto del rollo.**
@@ -817,12 +842,13 @@ export async function allocateInstallationTx(
       // medio, `length + 1` chocaría con el @@unique([rollId, installationNumber]).
       installations: { orderBy: { installationNumber: "desc" }, take: 1, select: { installationNumber: true } },
       _count: { select: { installations: true } },
+      maxInstallations: true,
       product: { select: { category: true, warrantyConfig: { select: { maxInstallations: true } } } },
     },
   });
   if (!roll || roll.status === "VOIDED") return null;
 
-  const maxInstallations = limiteDeInstalaciones(roll.product);
+  const maxInstallations = limiteDeInstalaciones(roll.product, roll.maxInstallations);
   if (roll._count.installations >= maxInstallations) {
     await tx.warrantyRoll.update({ where: { id: roll.id }, data: { status: "EXHAUSTED" } });
     return null;

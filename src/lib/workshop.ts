@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { conTopeDelRollo } from "@/lib/client-portal";
 import type { BuildingUse, Prisma, ServiceCategory, WorkOrderStatus } from "@prisma/client";
 import { columnasObra, type DatosObra } from "@/lib/obra";
 import { saldosDeRollos } from "@/lib/rollo-m2";
@@ -835,6 +836,7 @@ export async function getWorkshopStock(contactId: string) {
       id: true,
       fullRollCode: true,
       status: true,
+      maxInstallations: true,
       lot: { select: { lotNumber: true } },
       product: {
         select: {
@@ -887,7 +889,7 @@ export async function getWorkshopStock(contactId: string) {
   // Stock figuraba entero.
   const saldos = await saldosDeRollos(prisma, rolls.map((r) => r.id));
   return rolls.map((roll) => ({
-    ...roll,
+    ...conTopeDelRollo(roll),
     ...(saldos.get(roll.id) ?? {
       totalM2: null,
       usedM2: 0,

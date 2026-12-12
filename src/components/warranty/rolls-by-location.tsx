@@ -27,6 +27,7 @@ const ROLL_STATUS_LABEL: Record<string, string> = {
   IN_USE: "En uso",
   EXHAUSTED: "Agotado",
   VOIDED: "Anulado",
+  OPEN: "Abierto (por metro)",
 };
 
 interface ContactRef {

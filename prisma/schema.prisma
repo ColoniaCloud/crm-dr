@@ -544,20 +544,20 @@ model CreditTier {
 /// En PERCENTAGE, `value` es el porcentaje (20 = 20%). En FIXED, es el monto en
 /// pesos que se descuenta de la venta entera (no por item).
 model DiscountTag {
-  id        String   @id @default(cuid())
-  code      String   @unique // "A" | "MAYORISTA" | lo que se cargue
-  name      String
-  type      String   @default("PERCENTAGE") @db.VarChar(10) // PERCENTAGE | FIXED
-  value     Decimal  @db.Decimal(12, 2)
-  active    Boolean  @default(true)
+  id                String   @id @default(cuid())
+  code              String   @unique // "A" | "MAYORISTA" | lo que se cargue
+  name              String
+  type              String   @default("PERCENTAGE") @db.VarChar(10) // PERCENTAGE | FIXED
+  value             Decimal  @db.Decimal(12, 2)
+  active            Boolean  @default(true)
   /// Escalafón de descuento: el orden del nivel (1 = el de menor descuento).
   /// Null = etiqueta de antes de los escalafones (diciembre 2026): ya no se puede
   /// asignar, y queda solo para que las ventas viejas expliquen su descuento.
-  level     Int?
+  level             Int?
   /// Si un OPERATOR puede asignar este escalafón. Los que no, solo ADMIN+.
-  operatorCanAssign Boolean @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  operatorCanAssign Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   contacts                Contact[]
   sales                   Sale[]
@@ -795,17 +795,17 @@ model ProductUnit {
 }
 
 model QuoteItem {
-  id           String  @id @default(cuid())
-  quoteId      String
-  quote        Quote   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
-  productId    String
-  product      Product @relation(fields: [productId], references: [id])
-  quantity     Int
-  unitPrice    Decimal @db.Decimal(10, 2)
-  discount     Decimal @default(0) @db.Decimal(10, 2)
-  discountType String  @default("FIXED") @db.VarChar(10)
+  id               String  @id @default(cuid())
+  quoteId          String
+  quote            Quote   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  productId        String
+  product          Product @relation(fields: [productId], references: [id])
+  quantity         Int
+  unitPrice        Decimal @db.Decimal(10, 2)
+  discount         Decimal @default(0) @db.Decimal(10, 2)
+  discountType     String  @default("FIXED") @db.VarChar(10)
   /// Neto del descuento a mano de la línea, pero SIN restar `tagDiscount`.
-  total        Decimal @db.Decimal(10, 2)
+  total            Decimal @db.Decimal(10, 2)
   /// Lo que descontó el escalafón del cliente en esta línea, y su texto.
   tagDiscount      Decimal @default(0) @db.Decimal(10, 2)
   discountTagLabel String?
@@ -928,7 +928,15 @@ model SaleItem {
   productUnit      ProductUnit?     @relation(fields: [productUnitId], references: [id], onDelete: SetNull)
   /// Un rollo por unidad vendida (línea de 10 = 10 rollos). Las ventas de antes
   /// de diciembre 2026 tienen uno solo por línea, sea cual sea la cantidad.
-  warrantyRolls    WarrantyRoll[]
+  warrantyRolls    WarrantyRoll[]   @relation("RollosDeLaLinea")
+  /// Venta por metro: los metros de CADA corte. `quantity` es la cantidad de
+  /// cortes y `unitPrice` el precio de un corte. Null = rollo entero.
+  meters           Int?
+  /// Venta por metro: el rollo abierto del que salen los cortes.
+  sourceRollId     String?
+  sourceRoll       WarrantyRoll?    @relation("CortesVendidos", fields: [sourceRollId], references: [id])
+  /// Venta por metro: cuántas garantías admite cada corte. Null = 1.
+  warrantiesPerCut Int?
   returnItems      SaleReturnItem[]
   costSnapshot     SaleItemCost?
 
@@ -1440,6 +1448,9 @@ enum WarrantyRollStatus {
   IN_USE
   EXHAUSTED
   VOIDED
+  /// Abierto para vender por metro: salió del stock de rollos cerrados y se
+  /// corta (ver src/lib/rollo-cortes.ts). Al final del enum, como todo valor nuevo.
+  OPEN
 }
 
 // Custodia física de un rollo mientras sigue siendo stock de la empresa
@@ -1577,7 +1588,7 @@ model WarrantyRoll {
   // `onUpdate: Restrict` no es decorativo: al dejar de ser @unique, Prisma tiene que
   // rehacer la clave foránea y, sin un cambio en ella, contra MariaDB rehace la de
   // OTRA tabla (bug) y el db push del deploy falla a mitad de camino.
-  saleItem          SaleItem?          @relation(fields: [saleItemId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  saleItem          SaleItem?          @relation("RollosDeLaLinea", fields: [saleItemId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   unitId            String?            @unique
   unit              ProductUnit?       @relation(fields: [unitId], references: [id], onDelete: SetNull)
   fullRollCode      String             @unique
@@ -1605,6 +1616,19 @@ model WarrantyRoll {
   /// si los m² pedidos superan el saldo, y un rollo sin este dato no genera
   /// ninguno. El saldo se calcula, no se guarda — ver src/lib/rollo-m2.ts.
   totalM2           Decimal?           @db.Decimal(10, 2)
+  /// Venta por metro. En un rollo abierto (OPEN), los metros que tenía al
+  /// abrirlo; en un corte, los metros del corte. Null en los rollos enteros.
+  lengthM           Int?
+  /// Un corte apunta al rollo abierto del que salió. Lo que le queda a ese
+  /// rollo es lengthM − la suma de sus cortes (src/lib/rollo-cortes.ts).
+  parentRollId      String?
+  parentRoll        WarrantyRoll?      @relation("CortesDelRollo", fields: [parentRollId], references: [id])
+  cuts              WarrantyRoll[]     @relation("CortesDelRollo")
+  /// Tope de garantías de ESTE rollo; pisa el del producto. Lo usan los cortes,
+  /// que se venden con la cantidad elegida al vender. Null = el del producto.
+  maxInstallations  Int?
+  openedAt          DateTime?
+  cutSaleItems      SaleItem[]         @relation("CortesVendidos")
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
@@ -1615,6 +1639,7 @@ model WarrantyRoll {
   workOrderItems WorkOrderItem[]
 
   @@index([saleItemId])
+  @@index([parentRollId])
   @@map("warranty_rolls")
 }
 

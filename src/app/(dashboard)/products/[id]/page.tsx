@@ -3,6 +3,7 @@
 import { canSeeFactoryCost } from "@/lib/money-visibility";
 import { useState, useEffect, use } from "react";
 import { WarrantyRollCoverage } from "@/components/products/warranty-roll-coverage";
+import { MeterRollsCard } from "@/components/products/meter-rolls-card";
 import { ProductSkuQr } from "@/components/products/product-sku-qr";
 import { CategoryIcon } from "@/components/products/category-icon";
 import { WebStatusBadge } from "@/components/products/web-status-badge";
@@ -39,6 +40,7 @@ const ROLL_STATUS_LABEL: Record<string, string> = {
   IN_USE: "En uso",
   EXHAUSTED: "Agotado",
   VOIDED: "Anulado",
+  OPEN: "Abierto (por metro)",
 };
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -426,6 +428,13 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       {product && (
         <div className="mb-4">
           <WarrantyRollCoverage productId={product.id} />
+        </div>
+      )}
+
+      {/* Venta por metro: solo si el producto tiene precio por metro. */}
+      {product && product.meterPriceUsd !== null && (
+        <div className="mb-4">
+          <MeterRollsCard productId={product.id} onChange={fetchProduct} />
         </div>
       )}
 

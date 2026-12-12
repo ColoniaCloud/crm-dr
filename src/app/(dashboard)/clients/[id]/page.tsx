@@ -1124,6 +1124,7 @@ function RollStatusBadge({ status }: { status: string }) {
     IN_USE:    { label: "En uso",     className: "bg-green-100 text-green-700" },
     EXHAUSTED: { label: "Agotado",    className: "bg-orange-100 text-orange-700" },
     VOIDED:    { label: "Anulado",    className: "bg-red-100 text-red-700" },
+    OPEN:      { label: "Abierto",    className: "bg-amber-100 text-amber-700" },
   }
   const { label, className } = map[status] ?? { label: status, className: "" }
   return (

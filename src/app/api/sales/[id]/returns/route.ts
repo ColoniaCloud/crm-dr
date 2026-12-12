@@ -1,3 +1,4 @@
+import { nombreConMetros } from "@/lib/rollo-cortes";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -44,6 +45,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           select: {
             id: true,
             quantity: true,
+            meters: true,
             unitPrice: true,
             tagDiscount: true,
             discountTagLabel: true,
@@ -78,7 +80,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         return {
           saleItemId: item.id,
           productId: item.product.id,
-          productName: item.product.name,
+          productName: nombreConMetros(item.product.name, item.meters),
           sku: item.product.sku,
           unitPrice: Number(item.unitPrice),
           quantity: item.quantity,

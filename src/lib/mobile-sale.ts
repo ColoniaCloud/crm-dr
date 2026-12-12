@@ -1,3 +1,4 @@
+import { nombreConMetros } from "@/lib/rollo-cortes";
 import type { Contact, Payment, Sale, SaleItem } from "@prisma/client";
 import { computeSaleRemaining, sumCreditedReturns } from "@/lib/account-calc";
 
@@ -55,7 +56,7 @@ export function serializeSaleDetail(sale: SaleForSerialization) {
       : null,
     items: sale.items.map((item) => ({
       id: item.id,
-      productName: item.product.name,
+      productName: nombreConMetros(item.product.name, item.meters),
       sku: item.product.sku,
       quantity: item.quantity,
       unitPrice: Number(item.unitPrice),

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { crmBaseUrl } from "@/lib/mail-garantia";
+import { nombreConMetros } from "@/lib/rollo-cortes";
 
 /**
  * Qué dice un remito, separado de cómo se dibuja (PDF, página pública).
@@ -106,7 +107,8 @@ function liveDocument(r: RemitoWithSale): RemitoDocument {
     },
     facturaInfo: parseFacturaInfo(r.facturaInfo),
     items: r.sale.items.map((i) => ({
-      name: i.product.name,
+      // Por metro, el nombre dice cuánto mide cada corte: «Kore 15 · 3 m».
+      name: nombreConMetros(i.product.name, i.meters),
       sku: i.product.sku,
       category: i.product.category,
       quantity: i.quantity,

@@ -39,6 +39,8 @@ interface SaleItem {
   discountTagLabel: string | null;
   product: { id: string; name: string; category: string | null; sku: string | null };
   /** Un rollo por unidad vendida. */
+  /** Venta por metro: metros de cada corte. */
+  meters: number | null;
   warrantyRolls: {
     fullRollCode: string;
     installations: { activationUrl: string; status: string }[];
@@ -690,7 +692,7 @@ export default function SaleDetailPage() {
               return (
                 <li key={item.id} className="py-2.5">
                   <div className="flex items-start justify-between gap-3">
-                    <p className="min-w-0 text-sm font-medium">{item.product.name}</p>
+                    <p className="min-w-0 text-sm font-medium">{item.product.name}{item.meters ? ` · ${item.meters} m` : ""}</p>
                     <p className="shrink-0 text-sm font-medium">{formatCurrency(parseFloat(item.total) - desc)}</p>
                   </div>
                   <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
@@ -721,7 +723,7 @@ export default function SaleDetailPage() {
             <TableBody>
               {sale.items.map((item) => (
                 <TableRow key={item.id}>
-                  <TableCell className="font-medium">{item.product.name}</TableCell>
+                  <TableCell className="font-medium">{item.product.name}{item.meters ? ` · ${item.meters} m` : ""}</TableCell>
                   <TableCell className="text-muted-foreground font-mono text-xs">{item.product.sku || "-"}</TableCell>
                   <TableCell className="text-right">{item.quantity}</TableCell>
                   <TableCell className="text-right">{formatCurrency(item.unitPrice)}</TableCell>

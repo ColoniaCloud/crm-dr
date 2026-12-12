@@ -375,7 +375,8 @@ export async function createSaleReturn(
 
   for (const i of aDevolver) {
     const product = await tx.product.findUnique({ where: { id: i.saleItem.productId } });
-    if (!product) continue;
+    // Un corte devuelto no vuelve al stock de rollos cerrados: queda anulado.
+    if (!product || i.saleItem.meters) continue;
     const stockBefore = product.stock;
     const stockAfter = stockBefore + i.quantity;
     await tx.product.update({
@@ -404,7 +405,7 @@ export async function createSaleReturn(
   for (const i of aDevolver) {
     const devueltoTotal = (devueltas.get(i.saleItem.id) ?? 0) + i.quantity;
     retainedRolls.push(
-      ...(await releaseRollForSaleItem(tx, i.saleItem.id, i.saleItem.quantity - devueltoTotal))
+      ...(await releaseRollForSaleItem(tx, i.saleItem.id, i.saleItem.quantity - devueltoTotal, { devolucion: true }))
     );
   }
 

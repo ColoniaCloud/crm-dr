@@ -107,6 +107,7 @@ import {
   PlayIcon,
   PowerServiceIcon,
   QrCodeIcon,
+  RulerIcon,
   QuoteDownIcon,
   RefreshIcon,
   RoboticIcon,
@@ -282,6 +283,7 @@ export const Play = hugeicon(PlayIcon, "Play");
 export const Plus = hugeicon(Add01Icon, "Plus");
 export const Power = hugeicon(PowerServiceIcon, "Power");
 export const QrCode = hugeicon(QrCodeIcon, "QrCode");
+export const Ruler = hugeicon(RulerIcon, "Ruler");
 export const Quote = hugeicon(QuoteDownIcon, "Quote");
 export const Receipt = hugeicon(Invoice01Icon, "Receipt");
 export const RefreshCw = hugeicon(RefreshIcon, "RefreshCw");

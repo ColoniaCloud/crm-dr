@@ -48,7 +48,8 @@ interface Sale {
 }
 
 /** `price`: pesos por unidad, IVA incluido, al dólar del día (src/lib/pricing.ts). */
-interface Product { id: string; name: string; price: number | null; listPriceUsd: number | null; promoPriceUsd: number | null; stock: number; }
+/** `meterPrice`: pesos por metro lineal; null = no se vende por metro. */
+interface Product { id: string; name: string; price: number | null; meterPrice?: number | null; listPriceUsd: number | null; promoPriceUsd: number | null; stock: number; }
 interface ContactDiscountTag { id: string; code: string; name: string; type: string; value: string; active: boolean; }
 /** Una etiqueta tal como la devuelven /api/discount-tags y product-tags (value numerico). */
 interface DiscountTagInfo {
@@ -103,6 +104,14 @@ function SalesPage() {
        * cambió a mano y el servidor lo registra como override.
        */
       discountTagId?: string | null;
+      /**
+       * Venta por metro: metros de cada corte, el rollo abierto del que salen y
+       * las garantías de cada corte. `quantity` pasa a ser la cantidad de cortes
+       * y `unitPrice` el precio de un corte.
+       */
+      meters?: number;
+      sourceRollId?: string;
+      warrantiesPerCut?: number;
     }>,
     discount: 0, notes: "", requiresFactura: false,
     buildPlan: false,
@@ -120,6 +129,8 @@ function SalesPage() {
    * servidor guardaría otro.
    */
   const [productTags, setProductTags] = useState<Record<string, DiscountTagInfo | null>>({});
+  /** Rollos abiertos por producto, para las líneas por metro. */
+  const [openRolls, setOpenRolls] = useState<Record<string, { id: string; fullRollCode: string; quedanM: number }[]>>({});
   const [tagsLoading, setTagsLoading] = useState(false);
   /** Los escalafones activos, para el dropdown de cada linea. */
   const [allTags, setAllTags] = useState<DiscountTagInfo[]>([]);
@@ -258,7 +269,8 @@ function SalesPage() {
   const lineTags = useMemo(
     () =>
       form.items.map((item) => {
-        if (item.discountTagId === null) return null;
+        // Por metro no se aplican escalafones (lo mismo hace el servidor).
+        if (item.discountTagId === null || item.meters) return null;
         const tag =
           item.discountTagId === undefined
             ? productTags[item.productId]
@@ -327,9 +339,39 @@ function SalesPage() {
       // cambiar el producto de una línea le dejaba puesta una etiqueta que no
       // tenía nada que ver con lo pactado para el producto nuevo.
       delete items[idx].discountTagId;
+      delete items[idx].meters;
+      delete items[idx].sourceRollId;
+      delete items[idx].warrantiesPerCut;
+    }
+    if (field === "meters") {
+      const p = products.find((p) => p.id === items[idx].productId);
+      items[idx].unitPrice = (p?.meterPrice ?? 0) * Number(value);
     }
     setForm({ ...form, items });
   }
+
+  /** Pasa una línea a «por metro» (o la vuelve a rollo entero). */
+  async function setPorMetro(idx: number, porMetro: boolean) {
+    const item = form.items[idx];
+    const p = products.find((p) => p.id === item.productId);
+    // Se arma la línea de nuevo, sin los campos de la otra modalidad.
+    const { meters: _m, sourceRollId: _r, warrantiesPerCut: _w, productUnitId: _u, discountTagId: _d, ...base } = item;
+    void _m; void _r; void _w; void _u; void _d;
+    let nueva: typeof item;
+    if (!porMetro || !p?.meterPrice) {
+      nueva = { ...base, unitPrice: p?.price ?? 0 };
+    } else {
+      let rollos = openRolls[item.productId];
+      if (!rollos) {
+        const res = await fetch(`/api/products/${item.productId}/open-rolls`);
+        rollos = res.ok ? (await res.json()).abiertos : [];
+        setOpenRolls((o) => ({ ...o, [item.productId]: rollos! }));
+      }
+      nueva = { ...base, meters: 1, sourceRollId: rollos[0]?.id ?? "", warrantiesPerCut: 1, unitPrice: p.meterPrice };
+    }
+    setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === idx ? nueva : it)) }));
+  }
+
 
   async function handleCreate(action: CreateAction) {
     if (creating) return;
@@ -623,11 +665,57 @@ function SalesPage() {
                       showPrice={false}
                       className="flex-1"
                     />
-                    <Input type="number" className="w-20" value={item.quantity} disabled={!!item.productUnitId} onChange={(e) => updateItem(idx, "quantity", Math.max(1, parseInt(e.target.value) || 1))} min={1} />
+                    <Input type="number" className="w-20" aria-label={item.meters ? "Cantidad de cortes" : "Cantidad"} value={item.quantity} disabled={!!item.productUnitId} onChange={(e) => updateItem(idx, "quantity", Math.max(1, parseInt(e.target.value) || 1))} min={1} />
                     <Input type="number" className="w-28" value={item.unitPrice} onChange={(e) => updateItem(idx, "unitPrice", parseFloat(e.target.value) || 0)} />
                     <span className="flex items-center w-28 text-sm">{formatCurrency(item.quantity * item.unitPrice)}</span>
                     {form.items.length > 1 && <Button variant="ghost" size="icon" aria-label="Eliminar item" onClick={() => setForm({ ...form, items: form.items.filter((_, i) => i !== idx) })}><Trash2 className="h-4 w-4" /></Button>}
                   </div>
+                  {(() => {
+                    const p = products.find((x) => x.id === item.productId);
+                    if (!p?.meterPrice || item.productUnitId) return null;
+                    const rollos = openRolls[item.productId] ?? [];
+                    const rollo = rollos.find((r) => r.id === item.sourceRollId);
+                    const pedidos = (item.meters ?? 0) * item.quantity;
+                    return (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 pl-1 text-xs">
+                        <label className="flex items-center gap-1.5">
+                          <input type="checkbox" className="h-4 w-4" checked={!!item.meters} onChange={(e) => setPorMetro(idx, e.target.checked)} />
+                          Por metro ({formatCurrency(p.meterPrice)} el metro)
+                        </label>
+                        {item.meters !== undefined && (
+                          rollos.length === 0 ? (
+                            <span className="text-destructive">No hay rollos abiertos: abrí uno en la ficha del producto.</span>
+                          ) : (
+                            <>
+                              <select
+                                aria-label="Rollo del que se corta"
+                                className="h-7 rounded-md border border-border bg-background px-2"
+                                value={item.sourceRollId ?? ""}
+                                onChange={(e) => updateItem(idx, "sourceRollId", e.target.value)}
+                              >
+                                {rollos.map((r) => (
+                                  <option key={r.id} value={r.id}>{r.fullRollCode} · quedan {r.quedanM} m</option>
+                                ))}
+                              </select>
+                              <label className="flex items-center gap-1">
+                                <Input type="number" min={1} step={1} className="h-7 w-16" aria-label="Metros por corte" value={item.meters}
+                                  onChange={(e) => updateItem(idx, "meters", Math.max(1, parseInt(e.target.value) || 1))} />
+                                m por corte
+                              </label>
+                              <label className="flex items-center gap-1">
+                                <Input type="number" min={1} max={50} step={1} className="h-7 w-14" aria-label="Garantías por corte" value={item.warrantiesPerCut ?? 1}
+                                  onChange={(e) => updateItem(idx, "warrantiesPerCut", Math.max(1, parseInt(e.target.value) || 1))} />
+                                garantía(s) por corte
+                              </label>
+                              {rollo && pedidos > rollo.quedanM && (
+                                <span className="text-destructive">Pedís {pedidos} m y al rollo le quedan {rollo.quedanM} m.</span>
+                              )}
+                            </>
+                          )
+                        )}
+                      </div>
+                    );
+                  })()}
                   {/* El descuento de esta linea.
                       Viene PRECARGADO con lo pactado para este producto y este
                       cliente: el operador no tiene que acordarse del acuerdo, y
@@ -635,7 +723,7 @@ function SalesPage() {
                       corresponde (margen regalado) deja de ser posible por descuido.
                       Cambiarlo sigue estando permitido —es ADMIN+ quien llega a este
                       formulario— y queda anotado en el registro de actividad. */}
-                  <div className="mt-1 flex items-center gap-2 pl-1">
+                  <div className={`mt-1 flex items-center gap-2 pl-1 ${item.meters ? "hidden" : ""}`}>
                     <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     <select
                       aria-label={`Descuento del item ${idx + 1}`}
