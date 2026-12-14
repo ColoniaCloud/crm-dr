@@ -124,7 +124,7 @@ const esMarcaKristall = (brand: string) => brand.toLowerCase().includes("kristal
 /** Valor del select para «no aplica»: Radix no acepta "" como valor de un ítem. */
 const SIN_TONALIDAD = "__sin_tonalidad__";
 
-const SHADE_OPTIONS = Array.from({ length: 15 }, (_, i) => {
+const SHADE_OPTIONS = Array.from({ length: 20 }, (_, i) => {
   const val = String((i + 1) * 5).padStart(2, "0");
   return { value: val, label: `${val}%` };
 });
