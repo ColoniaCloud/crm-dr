@@ -22,12 +22,15 @@ export function TemplateDialog({
   error,
   onClose,
   onSend,
+  lineLabel,
 }: {
   template: InboxTemplate | null;
   sending: boolean;
   error: string | null;
   onClose: () => void;
   onSend: (template: InboxTemplate, params: string[]) => void;
+  /** La línea por la que sale, solo si quien envía puede elegir entre varias. */
+  lineLabel?: string;
 }) {
   const [params, setParams] = useState<string[]>([]);
 
@@ -50,6 +53,7 @@ export function TemplateDialog({
                 {template.variableCount
                   ? "Completá las variables. Así le va a llegar:"
                   : "Esta plantilla no tiene variables. Así le va a llegar:"}
+                {lineLabel && <span className="mt-1 block font-medium text-foreground">Sale por {lineLabel}.</span>}
               </DialogDescription>
             </DialogHeader>
 

@@ -19,10 +19,13 @@ export function LineSwitcher({
   lines,
   value,
   onChange,
+  label = "Bandeja de WhatsApp",
 }: {
-  lines: WhatsAppLineInfo[];
+  lines: Pick<WhatsAppLineInfo, "key" | "label" | "awaiting">[];
   value: string;
   onChange: (key: string) => void;
+  /** Nombre del grupo para lectores de pantalla. */
+  label?: string;
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -33,7 +36,7 @@ export function LineSwitcher({
   };
 
   return (
-    <div role="radiogroup" aria-label="Bandeja de WhatsApp" className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
+    <div role="radiogroup" aria-label={label} className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
       {lines.map((line, i) => {
         const selected = line.key === value;
         return (

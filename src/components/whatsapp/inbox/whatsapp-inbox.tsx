@@ -14,7 +14,7 @@ import type { ConversationSummary } from "@/lib/whatsapp/inbox";
 import { withLine } from "@/lib/whatsapp/line-url";
 import { looksLikeWaNumber, peerKey } from "@/lib/whatsapp/peer";
 import { normalizeWhatsappNumber } from "@/lib/whatsapp/phone";
-import type { InboxTemplate } from "@/lib/whatsapp/templates";
+import { useLineTemplates, useSendLines } from "../send-lines";
 import { ConversationList } from "./conversation-list";
 import { ThreadView } from "./thread-view";
 
@@ -44,9 +44,9 @@ export function WhatsAppInbox({ line, lineLabel }: { line?: string; lineLabel?: 
   const selected = picked === undefined ? urlPeer : picked;
   const setSelected = setPicked;
 
-  const [templates, setTemplates] = useState<InboxTemplate[]>([]);
-  const [templatesLoading, setTemplatesLoading] = useState(true);
-  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  // Plantillas aprobadas de la cuenta de esta línea (el servidor las cachea 5 minutos).
+  const { templates, loading: templatesLoading, error: templatesError } = useLineTemplates(line);
+  const sendLines = useSendLines();
 
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newNumber, setNewNumber] = useState("");
@@ -75,22 +75,6 @@ export function WhatsAppInbox({ line, lineLabel }: { line?: string; lineLabel?: 
     }, POLL_MS);
     return () => clearInterval(id);
   }, [loadList]);
-
-  // Plantillas aprobadas de la cuenta de esta línea (el servidor las cachea 5 minutos).
-  useEffect(() => {
-    let cancelled = false;
-    fetch(withLine("/api/whatsapp/templates", line), { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error ?? "No se pudieron cargar las plantillas");
-        if (!cancelled) setTemplates(data.templates ?? []);
-      })
-      .catch((e) => !cancelled && setTemplatesError(e instanceof Error ? e.message : "Error"))
-      .finally(() => !cancelled && setTemplatesLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [line]);
 
   const newPeer = peerKey(normalizeWhatsappNumber(newNumber));
   const newValid = looksLikeWaNumber(newPeer);
@@ -121,6 +105,7 @@ export function WhatsAppInbox({ line, lineLabel }: { line?: string; lineLabel?: 
               templates={templates}
               templatesLoading={templatesLoading}
               templatesError={templatesError}
+              sendLines={sendLines ?? []}
               onBack={() => setSelected(null)}
               onSent={() => void loadList()}
             />

@@ -21,6 +21,11 @@ import { esDemo } from "@/lib/demo-context";
  *   - SUPERADMIN ve todas, cada una por separado;
  *   - el resto (ADMIN) ve la línea principal, como siempre.
  *
+ * Mandar plantillas es un permiso aparte y un poco más amplio (`templateLinesFor`):
+ * una línea asignada puede sumar otras **solo para enviar plantillas**, sin ver su
+ * bandeja, escribir texto libre ni crear o borrar sus plantillas. Es el caso de
+ * WPP Nati, que también manda por WPP Carlos.
+ *
  * Los ids de una línea no son secretos (el token sí, y sigue en el entorno).
  */
 
@@ -43,6 +48,20 @@ export type WhatsAppLine = {
    * pasarían a la bandeja principal.
    */
   previousPhoneNumberIds?: string[];
+  /**
+   * Claves de otras líneas desde las que quienes tienen esta asignada también
+   * pueden enviar plantillas (solo enviar: la bandeja ajena no la ven).
+   */
+  alsoSendsTemplatesFrom?: string[];
+};
+
+/** Una línea desde la que se puede enviar una plantilla, como la recibe la pantalla. */
+export type TemplateLineInfo = {
+  key: string;
+  label: string;
+  primary: boolean;
+  /** Quien pregunta también ve la bandeja de esta línea (puede abrir ahí el chat). */
+  inbox: boolean;
 };
 
 /** Lo que se le manda a la pantalla: nada de ids de Meta. */
@@ -62,6 +81,7 @@ const SECONDARY_LINES: Omit<WhatsAppLine, "primary">[] = [
     wabaId: "1210976871594819",
     businessNumber: "5491168477185",
     users: ["natalia@kristallfilm.com"],
+    alsoSendsTemplatesFrom: ["carlos"],
     // El mismo número cuando estaba vinculado a la app del celular (hasta el 2026-11-16).
     previousPhoneNumberIds: ["925630763976057"],
   },
@@ -99,13 +119,28 @@ export function linesFor(user: { role?: string | null; email?: string | null }):
   const assigned = email ? secondaryLines().filter((l) => l.users.includes(email)) : [];
   if (assigned.length) return assigned;
 
-  // En la demostración, o sin la Cloud API configurada, hay una sola bandeja.
-  const several = Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID) && !esDemo();
-  if (user.role === "SUPERADMIN" && several) return [primaryLine(), ...secondaryLines()];
+  if (user.role === "SUPERADMIN" && severalLines()) return [primaryLine(), ...secondaryLines()];
   return [primaryLine()];
 }
 
-/** Está asignado a una línea que no es la principal: no puede mandar nada por la principal. */
+/** En la demostración, o sin la Cloud API configurada, hay una sola línea. */
+const severalLines = () => Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID) && !esDemo();
+
+/**
+ * Desde qué líneas puede alguien **enviar una plantilla**: las de su bandeja
+ * (primero, así la de por defecto no cambia) y las que su línea tenga sumadas.
+ */
+export function templateLinesFor(user: { role?: string | null; email?: string | null }): WhatsAppLine[] {
+  const own = linesFor(user);
+  if (!severalLines()) return own;
+  const extra = new Set(own.flatMap((l) => l.alsoSendsTemplatesFrom ?? []));
+  const added = [primaryLine(), ...secondaryLines()].filter(
+    (l) => extra.has(l.key) && !own.some((o) => o.key === l.key)
+  );
+  return [...own, ...added];
+}
+
+/** Está asignado a una línea que no es la principal: no ve su bandeja ni escribe texto libre por ella. */
 export function isLineRestricted(user: { role?: string | null; email?: string | null }): boolean {
   return linesFor(user).every((l) => !l.primary);
 }

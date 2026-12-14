@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -21,9 +21,11 @@ import {
   type BulkOutcome,
   type VariableSource,
 } from "@/lib/whatsapp/bulk-rules";
+import { withLine } from "@/lib/whatsapp/line-url";
 import { fillTemplate } from "@/lib/whatsapp/message-view";
 import { looksLikeWaNumber, peerKey } from "@/lib/whatsapp/peer";
 import type { InboxTemplate } from "@/lib/whatsapp/templates";
+import { useLineTemplates, useSendLines } from "../send-lines";
 
 export type BulkTarget = {
   /** Identifica al destinatario en la lista de la pantalla (para marcarlo después). */
@@ -54,8 +56,11 @@ type Phase =
  * revisar cuántos van a recibirla y enviar viendo el avance.
  */
 export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
-  const [templates, setTemplates] = useState<InboxTemplate[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // El masivo sale solo por la línea principal, aunque la bandeja de quien lo hace sea otra.
+  const lines = useSendLines();
+  const line = lines?.find((l) => l.primary);
+  const several = (lines?.length ?? 0) > 1;
+  const { templates, loading, error: loadError } = useLineTemplates(line?.key, lines !== null);
   const [phase, setPhase] = useState<Phase>({ kind: "pick" });
 
   const [sources, setSources] = useState<VariableSource[]>([]);
@@ -65,20 +70,6 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
   const [outcomes, setOutcomes] = useState<BulkOutcome[]>([]);
   const [total, setTotal] = useState(0);
   const cancelRef = useRef(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/whatsapp/templates", { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error ?? "No se pudieron cargar las plantillas");
-        if (!cancelled) setTemplates(data.templates ?? []);
-      })
-      .catch((e) => !cancelled && setLoadError(e instanceof Error ? e.message : "Error"));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // A quién le toca: números válidos, sin repetidos y, si se pide, sin los ya contactados.
   const plan = useMemo(() => {
@@ -117,7 +108,7 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
 
       let batchOutcomes: BulkOutcome[];
       try {
-        const res = await fetch("/api/whatsapp/bulk", {
+        const res = await fetch(withLine("/api/whatsapp/bulk", line?.key), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -174,22 +165,23 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
             {phase.kind === "configure" && "Revisá a quiénes les va a llegar antes de enviar."}
             {phase.kind === "sending" && "Enviando. No cierres esta ventana hasta que termine."}
             {phase.kind === "done" && "Terminó el envío."}
+            {several && line && <span className="mt-1 block font-medium text-foreground">Sale por {line.label}.</span>}
           </DialogDescription>
         </DialogHeader>
 
         {phase.kind === "pick" && (
           <>
             <div className="max-h-[50vh] space-y-2 overflow-y-auto">
-              {!templates && !loadError && (
+              {loading && (
                 <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
                   <Loader2 className="animate-spin" /> Cargando plantillas…
                 </p>
               )}
               {loadError && <p className="py-6 text-sm text-destructive">{loadError}</p>}
-              {templates?.length === 0 && (
+              {!loading && !loadError && templates.length === 0 && (
                 <p className="py-6 text-sm text-muted-foreground">No hay plantillas aprobadas todavía.</p>
               )}
-              {templates?.map((t) => (
+              {templates.map((t) => (
                 <button
                   key={`${t.name}|${t.language}`}
                   type="button"

@@ -7,7 +7,7 @@ import { logOperatorAction } from "@/lib/notifications";
 import { sendTemplateBatch } from "@/lib/whatsapp/bulk";
 import { BULK_CHUNK, tally } from "@/lib/whatsapp/bulk-rules";
 import { isCloudApiConfigured } from "@/lib/whatsapp/client";
-import { requireWhatsAppLine } from "@/lib/whatsapp/line-access";
+import { requireTemplateLine } from "@/lib/whatsapp/line-access";
 
 const log = createLogger("api/whatsapp/bulk");
 
@@ -39,7 +39,7 @@ const schema = z.object({
  * WhatsApp de su celular.
  */
 export async function POST(request: Request) {
-  const gate = await requireWhatsAppLine(request);
+  const gate = await requireTemplateLine(request);
   if (!gate.success) return gate.response;
 
   if (!gate.line.primary) {

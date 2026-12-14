@@ -5,7 +5,7 @@ import { createLogger } from "@/lib/logger";
 import { esDemo } from "@/lib/demo-context";
 import { logOperatorAction } from "@/lib/notifications";
 import { WhatsAppApiError, isCloudApiConfigured } from "@/lib/whatsapp/client";
-import { requireWhatsAppLine } from "@/lib/whatsapp/line-access";
+import { requireTemplateLine, requireWhatsAppLine } from "@/lib/whatsapp/line-access";
 import { templatesAccountOf } from "@/lib/whatsapp/lines";
 import { newTemplateSchema } from "@/lib/whatsapp/template-schema";
 import { systemTemplateUses } from "@/lib/whatsapp/notices";
@@ -20,11 +20,12 @@ const log = createLogger("api/whatsapp/templates");
  * todas con su estado —aprobada, en revisión, rechazada, pausada— para la solapa
  * de gestión. `?refresh=1` salta la caché.
  *
- * Las plantillas son de la cuenta de cada línea (`?line=`): cada una ve, manda y
- * crea solo las suyas.
+ * Las plantillas son de la cuenta de cada línea (`?line=`). Listarlas alcanza con
+ * poder enviarlas (`requireTemplateLine`); crearlas y borrarlas exige tener la
+ * bandeja de esa línea.
  */
 export async function GET(request: Request) {
-  const gate = await requireWhatsAppLine(request);
+  const gate = await requireTemplateLine(request);
   if (!gate.success) return gate.response;
 
   if (!isCloudApiConfigured()) return NextResponse.json({ templates: [], configured: false });

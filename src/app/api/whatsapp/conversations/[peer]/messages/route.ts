@@ -5,7 +5,8 @@ import { createLogger } from "@/lib/logger";
 import { esDemo } from "@/lib/demo-context";
 import { isCloudApiConfigured } from "@/lib/whatsapp/client";
 import { InboxSendError, getThread, sendToPeer } from "@/lib/whatsapp/inbox";
-import { requireWhatsAppLine } from "@/lib/whatsapp/line-access";
+import { requireTemplateLine, requireWhatsAppLine } from "@/lib/whatsapp/line-access";
+import { linesFor } from "@/lib/whatsapp/lines";
 import { looksLikeWaNumber, peerKey } from "@/lib/whatsapp/peer";
 
 const log = createLogger("api/whatsapp/messages");
@@ -48,9 +49,13 @@ const schema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Manda un texto libre (dentro de las 24 h) o una plantilla aprobada, por el número de la línea. */
+/**
+ * Manda un texto libre (dentro de las 24 h) o una plantilla aprobada, por el número
+ * de la línea. La plantilla puede salir por una línea de la que no se ve la bandeja
+ * (`templateLinesFor`); el texto libre, solo por una propia.
+ */
 export async function POST(request: Request, { params }: Ctx) {
-  const gate = await requireWhatsAppLine(request);
+  const gate = await requireTemplateLine(request);
   if (!gate.success) return gate.response;
 
   if (esDemo()) return NextResponse.json({ error: "No disponible en la demostración" }, { status: 403 });
@@ -60,6 +65,13 @@ export async function POST(request: Request, { params }: Ctx) {
 
   const validation = validateBody(schema, await request.json().catch(() => null));
   if (!validation.success) return validation.response;
+
+  if (validation.data.kind === "text" && !linesFor(gate.session.user).some((l) => l.key === gate.line.key)) {
+    return NextResponse.json(
+      { error: `En ${gate.line.label} solo podés enviar plantillas` },
+      { status: 403 }
+    );
+  }
 
   if (!isCloudApiConfigured()) {
     return NextResponse.json({ error: "WhatsApp (Cloud API) no está configurado" }, { status: 503 });

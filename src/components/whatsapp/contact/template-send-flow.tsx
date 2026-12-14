@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +9,7 @@ import {
 import { FileText, Loader2, MessageCircle } from "@/components/icons";
 import type { InboxTemplate } from "@/lib/whatsapp/templates";
 import { TemplateDialog } from "../inbox/template-dialog";
+import { SendLinePicker, useLineTemplates, useSendLines } from "../send-lines";
 import { sendTemplateTo } from "./send-template";
 
 /**
@@ -29,31 +30,21 @@ export function TemplateSendFlow({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const [templates, setTemplates] = useState<InboxTemplate[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const lines = useSendLines();
+  const [lineKey, setLineKey] = useState<string | null>(null);
+  // La elegida, o la primera: la de la bandeja propia.
+  const line = lines?.find((l) => l.key === lineKey) ?? lines?.[0];
+  const several = (lines?.length ?? 0) > 1;
+  const { templates, loading, error: loadError } = useLineTemplates(line?.key, lines !== null);
   const [picked, setPicked] = useState<InboxTemplate | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/whatsapp/templates", { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error ?? "No se pudieron cargar las plantillas");
-        if (!cancelled) setTemplates(data.templates ?? []);
-      })
-      .catch((e) => !cancelled && setLoadError(e instanceof Error ? e.message : "Error"));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const send = async (t: InboxTemplate, params: string[]) => {
     setSending(true);
     setSendError(null);
-    const result = await sendTemplateTo(peer, t, params, contactId);
+    const result = await sendTemplateTo(peer, t, params, contactId, line?.key);
     setSending(false);
     if (result.ok) {
       setPicked(null);
@@ -69,6 +60,7 @@ export function TemplateSendFlow({
         template={picked}
         sending={sending}
         error={sendError}
+        lineLabel={several ? line?.label : undefined}
         onClose={() => {
           setPicked(null);
           setSendError(null);
@@ -85,22 +77,28 @@ export function TemplateSendFlow({
           <DialogHeader>
             <DialogTitle>Plantilla enviada</DialogTitle>
             <DialogDescription>
-              Mandaste «{done}»{name ? ` a ${name}` : ""}. Si responde, la conversación sigue en la bandeja.
+              Mandaste «{done}»{name ? ` a ${name}` : ""}
+              {several && line ? ` por ${line.label}` : ""}.{" "}
+              {line?.inbox === false
+                ? "La respuesta llega a la bandeja de esa línea, que la atiende otra persona."
+                : "Si responde, la conversación sigue en la bandeja."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={onClose}>
               Cerrar
             </Button>
-            <Button
-              onClick={() => {
-                onClose();
-                router.push(`/whatsapp?c=${peer}`);
-              }}
-            >
-              <MessageCircle />
-              Abrir en el Inbox
-            </Button>
+            {line?.inbox !== false && (
+              <Button
+                onClick={() => {
+                  onClose();
+                  router.push(line ? `/whatsapp?c=${peer}&l=${line.key}` : `/whatsapp?c=${peer}`);
+                }}
+              >
+                <MessageCircle />
+                Abrir en el Inbox
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -117,17 +115,19 @@ export function TemplateSendFlow({
           </DialogDescription>
         </DialogHeader>
 
+        {lines && line && <SendLinePicker lines={lines} value={line.key} onChange={setLineKey} />}
+
         <div className="max-h-[50vh] space-y-2 overflow-y-auto">
-          {!templates && !loadError && (
+          {loading && (
             <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
               <Loader2 className="animate-spin" /> Cargando plantillas…
             </p>
           )}
           {loadError && <p className="py-6 text-sm text-destructive">{loadError}</p>}
-          {templates?.length === 0 && (
+          {!loading && !loadError && templates.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">No hay plantillas aprobadas todavía.</p>
           )}
-          {templates?.map((t) => (
+          {templates.map((t) => (
             <button
               key={`${t.name}|${t.language}`}
               type="button"
