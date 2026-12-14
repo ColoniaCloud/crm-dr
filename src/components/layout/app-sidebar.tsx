@@ -35,6 +35,7 @@ import {
   Assistant,
   Wallet,
   Gavel,
+  Receipt,
 } from "@/components/icons";
 import {
   Sidebar,
@@ -78,6 +79,8 @@ const comercialItems: NavItem[] = [
   { label: "Clientes", href: "/clients", icon: Users },
   { label: "Leads", href: "/leads", icon: UserPlus },
   { label: "Revendedores", href: "/revendedores", icon: Store },
+  // En Comercial y no en Operación: la descargan también los operadores.
+  { label: "Lista de precios", href: "/price-list", icon: Receipt },
   { label: "Instaladores", href: "/installers", icon: Wrench },
   { label: "Visitas", href: "/calendar/visits", icon: CalendarDays },
   { label: "Llamadas", href: "/calendar/calls", icon: Phone },

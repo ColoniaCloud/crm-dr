@@ -7,6 +7,7 @@ const SECTION_TITLES: Record<string, string> = {
   "/revendedores": "Revendedores",
   "/installers": "Instaladores",
   "/products": "Productos / Stock",
+  "/price-list": "Lista de precios",
   "/suppliers": "Proveedores",
   "/purchase-orders": "Órdenes de Compra",
   "/stock-movements": "Movimientos Stock",

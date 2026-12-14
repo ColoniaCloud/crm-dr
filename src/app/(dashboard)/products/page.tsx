@@ -20,7 +20,7 @@ import {
 import {
   Plus, Trash2, Filter, ChevronDown, ChevronRight,
   Search, Package, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown,
-  Ban, Power, Settings2,
+  Ban, Power, Settings2, Receipt,
 } from "@/components/icons";
 import { ProductPrice } from "@/components/products/product-price";
 import { ImportWebCatalog } from "@/components/products/import-web-catalog";
@@ -257,6 +257,13 @@ export default function ProductsPage() {
         <h1 className="text-2xl sm:text-3xl font-bold">Productos / Stock</h1>
         <div className="flex items-center gap-2">
           {session?.user?.role === "SUPERADMIN" && <ImportWebCatalog onImported={fetchProducts} />}
+          <Button variant="outline" className="gap-2" asChild>
+            <Link href="/price-list">
+              <Receipt size={16} />
+              <span className="hidden sm:inline">Lista de precios</span>
+              <span className="sr-only sm:hidden">Lista de precios</span>
+            </Link>
+          </Button>
           <Link href="/products/new">
             <Button className="gap-2">
               <Plus size={16} />
