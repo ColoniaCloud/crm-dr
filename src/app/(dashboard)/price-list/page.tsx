@@ -136,6 +136,7 @@ function Section({ title, rows, money }: {
               <TableHeader>
                 <TableRow>
                   <TableHead>Nombre del rollo</TableHead>
+                  <TableHead className="hidden sm:table-cell">Tipo</TableHead>
                   <TableHead className="hidden sm:table-cell text-right">Ancho</TableHead>
                   <TableHead className="hidden sm:table-cell text-right">Largo</TableHead>
                   <TableHead className="text-right">Precio de lista</TableHead>
@@ -147,6 +148,7 @@ function Section({ title, rows, money }: {
                 {rows.map((r, i) => (
                   <TableRow key={`${r.name}-${i}`}>
                     <TableCell className="font-medium sm:whitespace-nowrap">{r.name}</TableCell>
+                    <TableCell className="hidden sm:table-cell whitespace-nowrap">{r.type ?? "—"}</TableCell>
                     <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{meters(r.width)}</TableCell>
                     <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{meters(r.length)}</TableCell>
                     <TableCell className={`text-right tabular-nums whitespace-nowrap ${r.promo !== null ? "text-muted-foreground line-through" : ""}`}>

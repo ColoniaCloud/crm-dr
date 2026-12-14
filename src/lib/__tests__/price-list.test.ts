@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPriceList, roundArs, type PriceListProduct } from "@/lib/price-list";
+import { buildPriceList, filmType, roundArs, type PriceListProduct } from "@/lib/price-list";
 
 const base: PriceListProduct = {
   name: "Kryon 05",
@@ -9,6 +9,8 @@ const base: PriceListProduct = {
   webLine: "Kryon",
   active: true,
   webPublished: true,
+  technology: "Nano Carbon",
+  subcategory: null,
   width: "1.52",
   length: "30",
   listPriceUsd: "200",
@@ -49,6 +51,33 @@ describe("lista de precios", () => {
     );
     expect(list.automotive.map((r) => r.name)).toEqual(["Armor PPF", "Kryon 05", "Kryon 15"]);
     expect(list.architectural.map((r) => r.name)).toEqual(["Silver 20"]);
+  });
+
+  it("ordena por tecnología: nanocerámica, nanocarbono, dyed y el resto", () => {
+    const rows = buildPriceList(
+      [
+        { ...base, name: "a", technology: "Seguridad" },
+        { ...base, name: "b", technology: "Dyed + Sputtering" },
+        { ...base, name: "c", technology: "Nano Carbon" },
+        { ...base, name: "d", technology: "Arq Nano ceramic + sputtering" },
+        { ...base, name: "e", technology: "Dyed" },
+      ],
+      "USD",
+      null,
+    ).automotive;
+    expect(rows.map((r) => [r.name, r.type])).toEqual([
+      ["d", "Nanoceramic"],
+      ["c", "Nanocarbon"],
+      ["b", "Dyed"],
+      ["e", "Dyed"],
+      ["a", "Seguridad"],
+    ]);
+  });
+
+  it("si la tecnología no dice el tipo, lo toma de la subcategoría", () => {
+    expect(filmType({ technology: "Seguridad", subcategory: "NANOCERAMIC" }).type).toBe("Nanoceramic");
+    expect(filmType({ technology: "Arquitectura Espejado", subcategory: null }).type).toBe("Espejado");
+    expect(filmType({ technology: null, subcategory: "PREMIUM" }).type).toBeNull();
   });
 
   it("el promocional solo cuenta si rebaja el de lista", () => {

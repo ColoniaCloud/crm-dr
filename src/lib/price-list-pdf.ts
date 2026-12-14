@@ -28,7 +28,7 @@ const YELLOW: RGB = [255, 218, 44];
 const M = 14;
 const TABLE_TOP = 38;
 /** Desde acá para abajo es el pie. */
-const TABLE_BOTTOM = 176;
+const TABLE_BOTTOM = 172;
 const HEAD_H = 9;
 
 const BODY = "DMSans";
@@ -117,14 +117,32 @@ function drawHeader(doc: jsPDF, section: keyof typeof TITLES, subtitle: string) 
   doc.rect(W - M - flag, y, flag, 1.2, "F");
 }
 
+/** La aclaración de la venta en pesos, justo abajo de la tabla. */
+function drawPesosNotice(doc: jsPDF, y: number) {
+  const before = "La venta en pesos está sujeta a la cotización del día del dólar BNA. Podés consultar los precios en pesos en ";
+  doc.setFont(BODY, "normal");
+  doc.setFontSize(9.5);
+  doc.setTextColor(...INK);
+  doc.text(before, M, y);
+  const x = M + doc.getTextWidth(before);
+  doc.setFont(BODY, "bold");
+  doc.text(BRAND.websiteLabel, x, y);
+  const width = doc.getTextWidth(BRAND.websiteLabel);
+  doc.link(x, y - 3.5, width, 5, { url: BRAND.website });
+  doc.setFont(BODY, "normal");
+  doc.text(".", x + width, y);
+}
+
 function drawFooter(doc: jsPDF, note: string, page: number, pages: number) {
   const W = doc.internal.pageSize.getWidth();
+
+  drawPesosNotice(doc, 177.5);
 
   doc.setFont(BODY, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
-  doc.text(note, M, 182);
-  doc.text(`Hoja ${page} de ${pages}`, W - M, 182, { align: "right" });
+  doc.text(note, M, 182.5);
+  doc.text(`Hoja ${page} de ${pages}`, W - M, 182.5, { align: "right" });
 
   doc.setDrawColor(...BLACK);
   doc.setLineWidth(0.3);
@@ -152,7 +170,8 @@ function drawFooter(doc: jsPDF, note: string, page: number, pages: number) {
 
 /** Alto de fila que hace entrar la sección en una hoja, mientras siga siendo legible. */
 function rowHeight(rows: number): number {
-  const free = TABLE_BOTTOM - TABLE_TOP - HEAD_H;
+  // 1 mm de holgura: justo al límite, el redondeo manda la última fila a otra hoja.
+  const free = TABLE_BOTTOM - TABLE_TOP - HEAD_H - 1;
   return Math.min(9, Math.max(5.4, free / Math.max(rows, 1)));
 }
 
@@ -160,15 +179,19 @@ function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["curren
   const h = rowHeight(rows.length);
   const fontSize = h >= 7.5 ? 10.5 : h >= 6.4 ? 9.5 : 8.5;
   const PAD = 4;
-  const LIST_COL = 3;
+  const LIST_COL = 4;
+  const PROMO_COL = 5;
+  /** Desde «Ancho» en adelante son números, alineados a la derecha. */
+  const FIRST_NUMBER_COL = 2;
 
   autoTable(doc, {
     startY: TABLE_TOP,
     margin: { left: M, right: M, top: TABLE_TOP, bottom: doc.internal.pageSize.getHeight() - TABLE_BOTTOM },
     theme: "grid",
-    head: [["Nombre del rollo", "Ancho", "Largo", "Precio de lista", "Precio promocional", "Precio metro lineal"]],
+    head: [["Nombre del rollo", "Tipo", "Ancho", "Largo", "Precio de lista", "Precio promocional", "Precio metro lineal"]],
     body: rows.map((r) => [
       r.name,
+      r.type ?? "—",
       meters(r.width),
       meters(r.length),
       price(r.list, currency, "Consultar"),
@@ -188,20 +211,21 @@ function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["curren
     headStyles: { fillColor: BLACK, textColor: 255, fontStyle: "bold", fontSize: 9, minCellHeight: HEAD_H, lineColor: BLACK },
     columnStyles: {
       0: { cellWidth: "auto", fontStyle: "bold", fillColor: TINT },
-      1: { cellWidth: 27, halign: "right" },
-      2: { cellWidth: 27, halign: "right" },
-      3: { cellWidth: 40, halign: "right" },
-      4: { cellWidth: 42, halign: "right" },
-      5: { cellWidth: 42, halign: "right" },
+      1: { cellWidth: 40 },
+      2: { cellWidth: 22, halign: "right" },
+      3: { cellWidth: 22, halign: "right" },
+      4: { cellWidth: 37, halign: "right" },
+      5: { cellWidth: 40, halign: "right" },
+      6: { cellWidth: 40, halign: "right" },
     },
     rowPageBreak: "avoid",
     didParseCell: (data) => {
       // Los títulos de las columnas numéricas, alineados con sus números.
-      if (data.section === "head" && data.column.index > 0) data.cell.styles.halign = "right";
+      if (data.section === "head" && data.column.index >= FIRST_NUMBER_COL) data.cell.styles.halign = "right";
       if (data.section !== "body") return;
       const row = rows[data.row.index];
       if (data.column.index === LIST_COL && row.promo !== null) data.cell.styles.textColor = MUTED;
-      if (data.column.index === 4 && row.promo !== null) {
+      if (data.column.index === PROMO_COL && row.promo !== null) {
         data.cell.styles.fontStyle = "bold";
         data.cell.styles.textColor = RED_TEXT;
       }
@@ -230,7 +254,7 @@ export function buildPriceListPdf(list: PriceList, now = new Date()): Buffer {
 
   const subtitle = `Lista de precios al ${longDate(now)}`;
   const note = list.rate
-    ? `Precios finales en pesos, IVA incluido, al dólar oficial BNA $ ${list.rate.venta.toLocaleString("es-AR")} del ${shortDate(new Date(list.rate.fecha))}. Sujetos a cambios sin previo aviso.`
+    ? `Precios en pesos, IVA incluido, calculados al dólar oficial BNA $ ${list.rate.venta.toLocaleString("es-AR")} del ${shortDate(new Date(list.rate.fecha))}. Sujetos a cambios sin previo aviso.`
     : "Precios finales en dólares estadounidenses, IVA incluido. Sujetos a cambios sin previo aviso.";
 
   const sections: [keyof typeof TITLES, PriceListRow[]][] = [
