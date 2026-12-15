@@ -38,7 +38,7 @@ describe("lista de precios", () => {
     expect(list.automotive.map((r) => r.name)).toEqual(["Kryon 05"]);
   });
 
-  it("arquitectura va en su hoja y PPF con automotriz, ordenados por nombre", () => {
+  it("arquitectura va en su hoja y PPF con automotriz al final, ordenados por nombre", () => {
     const list = buildPriceList(
       [
         { ...base, name: "Kryon  15" },
@@ -49,35 +49,57 @@ describe("lista de precios", () => {
       "USD",
       null,
     );
-    expect(list.automotive.map((r) => r.name)).toEqual(["Armor PPF", "Kryon 05", "Kryon 15"]);
+    expect(list.automotive.map((r) => r.name)).toEqual(["Kryon 05", "Kryon 15", "Armor PPF"]);
     expect(list.architectural.map((r) => r.name)).toEqual(["Silver 20"]);
   });
 
-  it("ordena por tecnología: nanocerámica, nanocarbono, dyed y el resto", () => {
+  it("ordena del más barato al más caro: el resto, dyed, nanocarbono, nanocerámica, seguridad y PPF", () => {
     const rows = buildPriceList(
       [
-        { ...base, name: "a", technology: "Seguridad" },
-        { ...base, name: "b", technology: "Dyed + Sputtering" },
-        { ...base, name: "c", technology: "Nano Carbon" },
+        { ...base, name: "ppf", category: "PPF", technology: "TPU Self-healing" },
+        { ...base, name: "a", technology: "Seguridad", webLine: "Kypton" },
+        { ...base, name: "z", technology: "Espejado" },
         { ...base, name: "d", technology: "Arq Nano ceramic + sputtering" },
+        { ...base, name: "c", technology: "Nano Carbon" },
+        { ...base, name: "b", technology: "Dyed + Sputtering" },
         { ...base, name: "e", technology: "Dyed" },
       ],
       "USD",
       null,
     ).automotive;
     expect(rows.map((r) => [r.name, r.type])).toEqual([
-      ["d", "Nanoceramic"],
-      ["c", "Nanocarbon"],
+      ["z", "Espejado"],
       ["b", "Dyed"],
       ["e", "Dyed"],
-      ["a", "Seguridad"],
+      ["c", "Nanocarbon"],
+      ["d", "Nanoceramic"],
+      ["a", "Nanoceramic Seguridad"],
+      ["ppf", "TPU Self-healing"],
     ]);
   });
 
   it("si la tecnología no dice el tipo, lo toma de la subcategoría", () => {
-    expect(filmType({ technology: "Seguridad", subcategory: "NANOCERAMIC" }).type).toBe("Nanoceramic");
+    expect(filmType({ technology: "Brillante", subcategory: "NANOCERAMIC" }).type).toBe("Nanoceramic");
+    expect(filmType({ technology: "Seguridad", subcategory: "NANOCERAMIC" }).type).toBe("Nanoceramic Seguridad");
     expect(filmType({ technology: "Arquitectura Espejado", subcategory: null }).type).toBe("Espejado");
+    expect(filmType({ technology: "Arquitectura Seguridad", subcategory: null }).type).toBe("Seguridad");
     expect(filmType({ technology: null, subcategory: "PREMIUM" }).type).toBeNull();
+  });
+
+  it("arquitectura se ordena por lo que se paga, del más barato al más caro", () => {
+    const arq = { ...base, category: "ARCHITECTURAL" };
+    const rows = buildPriceList(
+      [
+        { ...arq, name: "caro", listPriceUsd: "500" },
+        { ...arq, name: "con promo", listPriceUsd: "600", promoPriceUsd: "150" },
+        { ...arq, name: "sin precio", listPriceUsd: null },
+        { ...arq, name: "medio", listPriceUsd: "300" },
+        { ...arq, name: "medio b", listPriceUsd: "300" },
+      ],
+      "USD",
+      null,
+    ).architectural;
+    expect(rows.map((r) => r.name)).toEqual(["con promo", "medio", "medio b", "caro", "sin precio"]);
   });
 
   it("el promocional solo cuenta si rebaja el de lista", () => {

@@ -4,8 +4,9 @@
  *
  * Entran los que hoy se ven en kristallfilm.com (`webStatus`), en dos hojas como
  * los dos nichos de la web: Arquitectura, y Automotriz (que incluye PPF). En cada
- * hoja van por tecnología, de la más importante a la menos: nanocerámica,
- * nanocarbono, teñida (dyed) y el resto; a igual tecnología, por nombre.
+ * hoja de Automotriz van por tipo, del más barato al más caro: dyed, nanocarbono,
+ * nanocerámica, nanocerámica de seguridad y al final el PPF; a igual tipo, por
+ * nombre. Arquitectura va directamente por precio, del más barato al más caro.
  *
  * Los precios son los de la ficha —lista y promocional, los que se cobran en una
  * venta— y no el «precio para la web» editado a mano: la lista tiene que
@@ -65,32 +66,59 @@ export function roundArs(n: number): number {
   return round > 0 ? round : pesos;
 }
 
-/** Las tres tecnologías que ordenan la lista, de la más importante a la menos. */
+/**
+ * Los tipos que ordenan la lista, del más barato al más caro: teñida (dyed),
+ * nanocarbono, nanocerámica y nanocerámica de seguridad. Lo que no es ninguno
+ * (espejada, decoración, etc.) abre la lista, y el PPF la cierra.
+ */
 const FILM_TYPES = [
-  { label: "Nanoceramic", match: /nanoceramic/ },
-  { label: "Nanocarbon", match: /nanocarbon/ },
   { label: "Dyed", match: /dyed/ },
+  { label: "Nanocarbon", match: /nanocarbon/ },
+  { label: "Nanoceramic", match: /nanoceramic/ },
 ];
+const OTHER_RANK = 0;
+/** Lugar de cada tipo de `FILM_TYPES` en la lista: el 0 es el de «el resto». */
+const typeRank = (index: number) => index + 1;
+const SECURITY_RANK = FILM_TYPES.length + 1;
+const PPF_RANK = SECURITY_RANK + 1;
 
 /** "Arq Nano ceramic + sputtering" → "arqnanoceramic+sputtering", "Nanocerámica" → "nanoceramica". */
 const squash = (s: string) => s.normalize("NFD").replace(/[^a-z+]/gi, "").toLowerCase();
 
+/** La línea Krypton (en la ficha de hoy aparece también como «Kypton»): nanocerámica de seguridad. */
+const KRYPTON = /^kr?ypton/i;
+
 /**
  * El «Tipo» de un producto y su lugar en la lista. Se busca en la tecnología de
  * la ficha (la que muestra la web) y, si no está ahí, en la subcategoría. Las que
- * no son ninguna de las tres (espejada, seguridad, PPF) conservan su nombre.
+ * no son ninguno de los tipos (espejada, decoración) conservan su nombre.
  */
-export function filmType(p: { technology: string | null; subcategory: string | null }): { type: string | null; rank: number } {
-  for (const source of [p.technology, p.subcategory]) {
-    const rank = FILM_TYPES.findIndex((t) => t.match.test(squash(source ?? "")));
-    if (rank >= 0) return { type: FILM_TYPES[rank].label, rank };
+export function filmType(p: {
+  technology: string | null;
+  subcategory: string | null;
+  category?: string;
+  webLine?: string | null;
+}): { type: string | null; rank: number } {
+  if (p.category === "PPF") return { type: p.technology?.trim() || "PPF", rank: PPF_RANK };
+
+  const sources = [p.technology, p.subcategory];
+  const index = FILM_TYPES.findIndex((t) => sources.some((s) => t.match.test(squash(s ?? ""))));
+  const security = sources.some((s) => squash(s ?? "").includes("seguridad"));
+  const krypton = KRYPTON.test(p.webLine?.trim() ?? "");
+  if (krypton || (security && FILM_TYPES[index]?.label === "Nanoceramic")) {
+    return { type: "Nanoceramic Seguridad", rank: SECURITY_RANK };
   }
+  if (index >= 0) return { type: FILM_TYPES[index].label, rank: typeRank(index) };
+
   // En la hoja de Arquitectura el prefijo «Arquitectura» sobra.
   const own = p.technology?.replace(/^arquitectura\s+/i, "").trim();
-  return { type: own || null, rank: FILM_TYPES.length };
+  return { type: own || null, rank: OTHER_RANK };
 }
 
 const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+
+/** Lo que se paga por el rollo: el promocional si lo hay y, si no, el de lista. Sin precio, al final. */
+const price = (r: PriceListRow) => r.promo ?? r.list ?? Infinity;
 
 export function buildPriceList(
   products: PriceListProduct[],
@@ -120,7 +148,10 @@ export function buildPriceList(
     currency,
     rate: currency === "ARS" ? rate : null,
     automotive: published.filter((x) => x.product.category !== "ARCHITECTURAL").map(toRow),
-    architectural: published.filter((x) => x.product.category === "ARCHITECTURAL").map(toRow),
+    architectural: published
+      .filter((x) => x.product.category === "ARCHITECTURAL")
+      .map(toRow)
+      .sort((a, b) => price(a) - price(b) || collator.compare(a.name, b.name)),
     customWebPrices: published
       .filter(({ product: p }) => {
         const web = p.webPriceAuto === false ? positive(p.webPriceUsd) : null;
