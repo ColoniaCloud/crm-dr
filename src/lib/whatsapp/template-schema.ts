@@ -18,6 +18,14 @@ export const newTemplateSchema = z.object({
   language: z.string().min(2).max(16),
   category: z.enum(["UTILITY", "MARKETING"]),
   header: z.string().max(200).optional(),
+  headerMedia: z
+    .object({
+      format: z.enum(["DOCUMENT", "IMAGE"]),
+      /** El identificador que dio Meta al subir la muestra (ver `POST /api/whatsapp/media`). */
+      handle: z.string().min(5).max(4000),
+      filename: z.string().max(200),
+    })
+    .optional(),
   body: z.string().min(1).max(2000),
   footer: z.string().max(200).optional(),
   examples: z.array(z.string().max(300)).max(20).default([]),

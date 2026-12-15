@@ -293,7 +293,7 @@ export type WhatsAppTemplateParameter =
   | { type: "currency"; currency: { fallback_value: string; code: string; amount_1000: number } }
   | { type: "date_time"; date_time: { fallback_value: string } }
   | { type: "image"; image: { link: string } | { id: string } }
-  | { type: "document"; document: { link: string; filename?: string } | { id: string } }
+  | { type: "document"; document: { link: string; filename?: string } | { id: string; filename?: string } }
   | { type: "video"; video: { link: string } | { id: string } }
   | { type: "payload"; payload: string };
 

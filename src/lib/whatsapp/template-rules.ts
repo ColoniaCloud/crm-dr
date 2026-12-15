@@ -20,6 +20,8 @@ export type TemplateRow = {
   state: TemplateState;
   body: string;
   header?: string;
+  /** Si el encabezado es un archivo (DOCUMENT, IMAGE, VIDEO, ...) en lugar de texto. */
+  headerFormat?: string;
   footer?: string;
   /** Motivo del rechazo, si Meta lo informó. */
   rejectedReason?: string;
@@ -65,11 +67,43 @@ export const TEMPLATE_LANGUAGES = [
   { code: "en_US", label: "Inglés (EE.UU.)" },
 ] as const;
 
+// ─── Archivos adjuntos (encabezado con documento o imagen) ───────────────────
+
+/**
+ * Los encabezados con archivo que el CRM sabe crear y mandar. Video queda afuera
+ * a propósito: pesa mucho y nadie lo pidió.
+ */
+export type HeaderMedia = "DOCUMENT" | "IMAGE";
+
+export const HEADER_MEDIA: Record<
+  HeaderMedia,
+  { label: string; mimes: readonly string[]; accept: string; maxBytes: number; maxLabel: string }
+> = {
+  DOCUMENT: { label: "PDF", mimes: ["application/pdf"], accept: "application/pdf,.pdf", maxBytes: 16 * 1024 * 1024, maxLabel: "16 MB" },
+  IMAGE: { label: "Imagen", mimes: ["image/jpeg", "image/png"], accept: "image/jpeg,image/png,.jpg,.jpeg,.png", maxBytes: 5 * 1024 * 1024, maxLabel: "5 MB" },
+};
+
+export const isHeaderMedia = (value: unknown): value is HeaderMedia => value === "DOCUMENT" || value === "IMAGE";
+
+/** El tipo de archivo según sus primeros bytes (no se confía en lo que diga el navegador). */
+export function sniffMime(bytes: Uint8Array): string | null {
+  const is = (...sig: number[]) => sig.every((b, i) => bytes[i] === b);
+  if (is(0x25, 0x50, 0x44, 0x46, 0x2d)) return "application/pdf"; // %PDF-
+  if (is(0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (is(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  return null;
+}
+
+/** Un archivo de muestra ya subido a Meta, con el que se crea la plantilla. */
+export type HeaderSample = { format: HeaderMedia; handle: string; filename: string };
+
 export type NewTemplateInput = {
   name: string;
   language: string;
   category: "UTILITY" | "MARKETING";
   header?: string;
+  /** Encabezado con archivo; excluye al de texto. */
+  headerMedia?: HeaderSample;
   body: string;
   footer?: string;
   /** Un valor de ejemplo por cada {{n}} del cuerpo (Meta los exige para aprobar). */
@@ -226,6 +260,8 @@ export function validateNewTemplate(t: NewTemplateInput): string | null {
     }
   }
 
+  if (t.headerMedia && t.header?.trim()) return "El encabezado es de texto o es un archivo, no las dos cosas.";
+  if (t.headerMedia && !t.headerMedia.handle.trim()) return "Falta el archivo de muestra del encabezado.";
   if (t.header !== undefined && t.header.trim()) {
     if (t.header.length > 60) return "El encabezado puede tener hasta 60 caracteres.";
     if (/[\r\n]/.test(t.header) || /\{\{/.test(t.header)) return "El encabezado es una sola línea, sin variables.";

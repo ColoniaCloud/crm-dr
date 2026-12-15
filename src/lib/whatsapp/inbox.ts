@@ -8,6 +8,7 @@ import { cleanParam, recordOutbound } from "@/lib/whatsapp/outbound";
 import { formatWaNumber, peerKey, peerVariants } from "@/lib/whatsapp/peer";
 import { normalizeWhatsappNumber } from "@/lib/whatsapp/phone";
 import { getApprovedTemplates } from "@/lib/whatsapp/templates";
+import type { WhatsAppTemplateComponent } from "@/types/whatsapp";
 
 /**
  * La bandeja de WhatsApp: conversaciones, hilo de una conversación y envío.
@@ -241,7 +242,14 @@ function firstErrorTitle(errors: unknown): string | null {
 
 export type SendInput =
   | { kind: "text"; text: string }
-  | { kind: "template"; name: string; language: string; params: string[] };
+  | {
+      kind: "template";
+      name: string;
+      language: string;
+      params: string[];
+      /** El archivo del encabezado, ya subido a Meta por el número que lo manda (`uploadMedia`). */
+      media?: { id: string; filename?: string };
+    };
 
 export class InboxSendError extends Error {
   constructor(message: string, readonly status: number) {
@@ -335,9 +343,30 @@ export async function sendToPeer(
     }
     if (input.params.some((p) => !p.trim())) throw new InboxSendError("Completá todas las variables", 400);
 
-    const components = template.variableCount
-      ? [{ type: "body" as const, parameters: input.params.map((p) => ({ type: "text" as const, text: cleanParam(p) })) }]
-      : undefined;
+    if (template.headerMedia && !input.media) {
+      throw new InboxSendError(
+        template.headerMedia === "DOCUMENT" ? "Esta plantilla lleva un PDF: adjuntalo para enviarla" : "Esta plantilla lleva una imagen: adjuntala para enviarla",
+        400
+      );
+    }
+    if (!template.headerMedia && input.media) throw new InboxSendError("Esta plantilla no lleva archivo adjunto", 400);
+
+    const parts: WhatsAppTemplateComponent[] = [];
+    if (template.headerMedia && input.media) {
+      const { id, filename } = input.media;
+      parts.push({
+        type: "header",
+        parameters: [
+          template.headerMedia === "DOCUMENT"
+            ? { type: "document", document: { id, ...(filename ? { filename } : {}) } }
+            : { type: "image", image: { id } },
+        ],
+      });
+    }
+    if (template.variableCount) {
+      parts.push({ type: "body", parameters: input.params.map((p) => ({ type: "text" as const, text: cleanParam(p) })) });
+    }
+    const components = parts.length ? parts : undefined;
     const response = await sendTemplateMessage(to, template.name, template.language, components, line.phoneNumberId);
     const wamid = response.messages?.[0]?.id;
     if (!wamid) throw new InboxSendError("Meta no devolvió el id del mensaje", 502);

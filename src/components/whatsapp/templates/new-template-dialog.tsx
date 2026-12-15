@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { AlertTriangle, CheckCircle2, Loader2, Plus, Send, Sparkles, Trash2 } from "@/components/icons";
+import { AlertTriangle, CheckCircle2, FileText, Loader2, Plus, Send, Sparkles, Trash2 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import type { LineChoice } from "@/lib/whatsapp/lines";
 import { withLine } from "@/lib/whatsapp/line-url";
@@ -21,10 +21,12 @@ import {
   TEMPLATE_LANGUAGES,
   buttonNotices,
   validateNewTemplate,
+  type HeaderMedia,
   type NewTemplateInput,
   type TemplateButton,
   type TemplateButtonType,
 } from "@/lib/whatsapp/template-rules";
+import { MediaField, type UploadedMedia } from "../media-field";
 import { SendLinePicker } from "../send-lines";
 import { TemplateButtonsPreview } from "./template-buttons";
 
@@ -117,6 +119,9 @@ export function NewTemplateDialog({
   const [language, setLanguage] = useState("es_AR");
   const [category, setCategory] = useState<NewTemplateInput["category"]>("UTILITY");
   const [header, setHeader] = useState("");
+  // El encabezado puede ser texto o un archivo (PDF / imagen); la muestra se sube a Meta al elegirla.
+  const [headerKind, setHeaderKind] = useState<"TEXT" | HeaderMedia>("TEXT");
+  const [sample, setSample] = useState<UploadedMedia | null>(null);
   const [body, setBody] = useState("");
   const [footer, setFooter] = useState("");
   const [examples, setExamples] = useState<string[]>([]);
@@ -140,7 +145,8 @@ export function NewTemplateDialog({
     name,
     language,
     category,
-    header: header.trim() || undefined,
+    header: headerKind === "TEXT" ? header.trim() || undefined : undefined,
+    ...(headerKind !== "TEXT" ? { headerMedia: { format: headerKind, handle: sample?.handle ?? "", filename: sample?.filename ?? "" } } : {}),
     body,
     footer: footer.trim() || undefined,
     examples: exampleValues,
@@ -296,7 +302,32 @@ export function NewTemplateDialog({
 
           <div className="space-y-1 sm:col-span-2">
             <Label htmlFor="tpl-header">Encabezado (opcional)</Label>
-            <Input id="tpl-header" value={header} maxLength={60} onChange={(e) => setHeader(e.target.value)} />
+            <Select
+              value={headerKind}
+              onValueChange={(v) => {
+                setHeaderKind(v as "TEXT" | HeaderMedia);
+                setSample(null);
+              }}
+            >
+              <SelectTrigger aria-label="Tipo de encabezado">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TEXT">Texto</SelectItem>
+                <SelectItem value="DOCUMENT">PDF adjunto</SelectItem>
+                <SelectItem value="IMAGE">Imagen adjunta</SelectItem>
+              </SelectContent>
+            </Select>
+            {headerKind === "TEXT" ? (
+              <Input id="tpl-header" value={header} maxLength={60} onChange={(e) => setHeader(e.target.value)} />
+            ) : (
+              <>
+                <MediaField id="tpl-sample" format={headerKind} purpose="sample" line={line?.key} value={sample} onChange={setSample} disabled={submitting} />
+                <p className="text-xs text-muted-foreground">
+                  Este archivo es solo la muestra que ve Meta al revisar la plantilla. El archivo real se elige cada vez que se envía.
+                </p>
+              </>
+            )}
           </div>
 
           <div className="space-y-1 sm:col-span-2">
@@ -468,7 +499,13 @@ export function NewTemplateDialog({
             <p className="text-sm font-medium">Así se va a ver</p>
             <div className="max-w-sm space-y-1">
               <div className="whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-sm">
-                {header.trim() && <p className="mb-1 font-semibold">{header}</p>}
+                {headerKind !== "TEXT" && (
+                  <p className="mb-2 flex items-center gap-1.5 rounded-md bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">
+                    <FileText className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{sample?.filename ?? (headerKind === "DOCUMENT" ? "PDF adjunto" : "Imagen adjunta")}</span>
+                  </p>
+                )}
+                {headerKind === "TEXT" && header.trim() && <p className="mb-1 font-semibold">{header}</p>}
                 {preview || <span className="text-muted-foreground">El mensaje aparece acá.</span>}
                 {footer.trim() && <p className="mt-2 text-xs text-muted-foreground">{footer}</p>}
               </div>

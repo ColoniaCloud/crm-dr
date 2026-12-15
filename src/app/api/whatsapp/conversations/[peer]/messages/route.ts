@@ -45,6 +45,8 @@ const schema = z.discriminatedUnion("kind", [
     name: z.string().min(1).max(512),
     language: z.string().min(2).max(16),
     params: z.array(z.string().max(1000)).max(20),
+    /** El archivo del encabezado, subido antes con `POST /api/whatsapp/media`. */
+    media: z.object({ id: z.string().regex(/^\d{5,40}$/), filename: z.string().max(200).optional() }).optional(),
   }),
 ]);
 

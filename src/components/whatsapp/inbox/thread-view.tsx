@@ -116,8 +116,8 @@ export function ThreadView({
     if (await send({ kind: "text", text: value })) setText("");
   };
 
-  const sendTemplate = async (t: InboxTemplate, params: string[]) => {
-    if (await send({ kind: "template", name: t.name, language: t.language, params })) setPicked(null);
+  const sendTemplate = async (t: InboxTemplate, params: string[], media?: { id: string; filename?: string }) => {
+    if (await send({ kind: "template", name: t.name, language: t.language, params, ...(media ? { media } : {}) })) setPicked(null);
   };
 
   const windowOpen = thread?.windowOpen ?? false;
@@ -234,6 +234,7 @@ export function ThreadView({
         template={picked}
         sending={sending}
         error={picked ? sendError : null}
+        line={line}
         onClose={() => setPicked(null)}
         onSend={sendTemplate}
       />

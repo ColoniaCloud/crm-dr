@@ -41,10 +41,10 @@ export function TemplateSendFlow({
   const [sendError, setSendError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  const send = async (t: InboxTemplate, params: string[]) => {
+  const send = async (t: InboxTemplate, params: string[], media?: { id: string; filename?: string }) => {
     setSending(true);
     setSendError(null);
-    const result = await sendTemplateTo(peer, t, params, contactId, line?.key);
+    const result = await sendTemplateTo(peer, t, params, contactId, line?.key, media);
     setSending(false);
     if (result.ok) {
       setPicked(null);
@@ -61,6 +61,7 @@ export function TemplateSendFlow({
         sending={sending}
         error={sendError}
         lineLabel={several ? line?.label : undefined}
+        line={line?.key}
         onClose={() => {
           setPicked(null);
           setSendError(null);

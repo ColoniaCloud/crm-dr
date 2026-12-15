@@ -9,13 +9,15 @@ export async function sendTemplateTo(
   /** La ficha desde la que se manda: el envío queda registrado en ella. */
   contactId?: string,
   /** La línea por la que sale; sin ella, la que el servidor da por defecto. */
-  line?: string
+  line?: string,
+  /** El archivo del encabezado, ya subido (`MediaField`), si la plantilla lo lleva. */
+  media?: { id: string; filename?: string }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const res = await fetch(withLine(`/api/whatsapp/conversations/${encodeURIComponent(peer)}/messages`, line), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "template", name: template.name, language: template.language, params, contactId }),
+      body: JSON.stringify({ kind: "template", name: template.name, language: template.language, params, contactId, ...(media ? { media } : {}) }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, error: data.error ?? "No se pudo enviar la plantilla" };

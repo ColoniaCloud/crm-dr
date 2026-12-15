@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Loader2, MessageCircle, Send } from "@/components/icons";
+import { FileText, Loader2, MessageCircle, Send } from "@/components/icons";
 import { fillTemplate } from "@/lib/whatsapp/message-view";
 import { formatWaNumber, peerKey } from "@/lib/whatsapp/peer";
 import { isPlausibleWhatsappNumber, normalizeWhatsappNumber } from "@/lib/whatsapp/phone";
@@ -15,6 +15,7 @@ import type { LineChoice } from "@/lib/whatsapp/lines";
 import type { LineTemplateRow } from "@/lib/whatsapp/template-rules";
 import { LineTag } from "../line-tag";
 import { sendTemplateTo } from "../contact/send-template";
+import { MediaField, type UploadedMedia } from "../media-field";
 import { SendLinePicker, useLineTemplates } from "../send-lines";
 import { TemplateButtonsPreview } from "./template-buttons";
 
@@ -45,6 +46,7 @@ export function SendNowDialog({
   const line = options.find((l) => l.key === lineKey) ?? options[0];
   const [number, setNumber] = useState("");
   const [values, setValues] = useState<Record<number, string>>({});
+  const [media, setMedia] = useState<UploadedMedia | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<{ peer: string; line: LineChoice } | null>(null);
@@ -56,7 +58,8 @@ export function SendNowDialog({
   const normalized = normalizeWhatsappNumber(number);
   const valid = isPlausibleWhatsappNumber(normalized);
   const params = Array.from({ length: sendable?.variableCount ?? 0 }, (_, i) => values[i] ?? "");
-  const complete = params.every((p) => p.trim().length > 0);
+  const needsMedia = Boolean(sendable?.headerMedia);
+  const complete = params.every((p) => p.trim().length > 0) && (!needsMedia || Boolean(media?.id));
   const preview = fillTemplate(template.body, params);
 
   async function send() {
@@ -64,7 +67,7 @@ export function SendNowDialog({
     setSending(true);
     setError(null);
     const peer = peerKey(normalized);
-    const result = await sendTemplateTo(peer, sendable, params, undefined, line.key);
+    const result = await sendTemplateTo(peer, sendable, params, undefined, line.key, media?.id ? { id: media.id, filename: media.filename } : undefined);
     setSending(false);
     if (result.ok) setSentTo({ peer, line });
     else setError(result.error);
@@ -112,6 +115,12 @@ export function SendNowDialog({
         </DialogHeader>
 
         <div className="whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-sm">
+          {template.headerFormat && (
+            <p className="mb-2 flex items-center gap-1.5 rounded-md bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">
+              <FileText className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{media?.filename ?? (template.headerFormat === "DOCUMENT" ? "PDF adjunto" : "Imagen adjunta")}</span>
+            </p>
+          )}
           {template.header && <p className="mb-1 font-semibold">{template.header}</p>}
           {preview}
           {template.footer && <p className="mt-2 text-xs text-muted-foreground">{template.footer}</p>}
@@ -140,7 +149,7 @@ export function SendNowDialog({
         <div className="space-y-1">
           <Label>Desde qué número</Label>
           {options.length > 1 ? (
-            <SendLinePicker lines={options} value={line?.key ?? ""} onChange={setLineKey} title="Enviar desde" />
+            <SendLinePicker lines={options} value={line?.key ?? ""} onChange={(key) => { setLineKey(key); setMedia(null); }} title="Enviar desde" />
           ) : (
             <p className="rounded-md border px-3 py-2 text-sm">
               <span className="font-medium">{line?.label}</span>
@@ -158,6 +167,12 @@ export function SendNowDialog({
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="animate-spin" /> Preparando la plantilla…
           </p>
+        )}
+        {sendable?.headerMedia && (
+          <div className="space-y-1">
+            <Label htmlFor="send-now-media">{sendable.headerMedia === "DOCUMENT" ? "PDF adjunto" : "Imagen adjunta"}</Label>
+            <MediaField id="send-now-media" format={sendable.headerMedia} purpose="send" line={line?.key} value={media} onChange={setMedia} disabled={sending} />
+          </div>
         )}
         {approved.error && <p className="text-sm text-destructive">{approved.error}</p>}
         {!approved.loading && !approved.error && !sendable && (

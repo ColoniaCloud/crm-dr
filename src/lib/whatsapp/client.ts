@@ -23,6 +23,8 @@ const log = createLogger("lib/whatsapp/client");
  */
 
 const DEFAULT_GRAPH_VERSION = "v22.0";
+/** La app de Meta del CRM (la misma del alta incrustada); `META_APP_ID` la pisa. */
+const DEFAULT_META_APP_ID = "2072733863411244";
 const SEND_TIMEOUT_MS = 10_000;
 const MEDIA_TIMEOUT_MS = 30_000;
 
@@ -266,6 +268,74 @@ export async function listTemplates(wabaId?: string): Promise<GraphTemplate[]> {
   return out;
 }
 
+/**
+ * Sube un archivo para usarlo como **muestra** al crear una plantilla con
+ * encabezado de documento o imagen (Resumable Upload API). Devuelve el
+ * identificador que se pasa como `header_handle`.
+ *
+ * Son dos pasos: abrir la sesión de subida en la app de Meta (`META_APP_ID`) y
+ * mandar los bytes. La muestra solo la ve quien revisa la plantilla; el archivo
+ * real se elige en cada envío.
+ */
+export async function uploadTemplateSample(file: { buffer: Buffer; mimeType: string; filename: string }): Promise<string> {
+  const { base } = config();
+  const appId = process.env.META_APP_ID || DEFAULT_META_APP_ID;
+
+  const open = await graphFetch(
+    `${base}/${appId}/uploads?${new URLSearchParams({
+      file_length: String(file.buffer.length),
+      file_type: file.mimeType,
+      file_name: file.filename,
+    })}`,
+    { method: "POST" },
+    SEND_TIMEOUT_MS
+  );
+  if (!open.ok) return failFrom(open);
+  const session = (await open.json()) as { id?: string };
+  if (!session.id) throw new WhatsAppApiError("Meta no abrió la sesión de subida", 502);
+
+  const sent = await graphFetch(
+    `${base}/${session.id}`,
+    {
+      method: "POST",
+      // Esta llamada, a diferencia del resto, pide el esquema OAuth y no Bearer.
+      headers: { Authorization: `OAuth ${config().token}`, file_offset: "0", "Content-Type": file.mimeType },
+      body: new Uint8Array(file.buffer),
+    },
+    MEDIA_TIMEOUT_MS
+  );
+  if (!sent.ok) return failFrom(sent);
+  const result = (await sent.json()) as { h?: string };
+  if (!result.h) throw new WhatsAppApiError("Meta no devolvió el identificador de la muestra", 502);
+  return result.h;
+}
+
+/**
+ * Sube un archivo al número que va a mandarlo y devuelve su `media id`, que se usa
+ * en el encabezado de la plantilla al enviarla. Meta lo guarda 30 días y solo vale
+ * para ese número.
+ */
+export async function uploadMedia(
+  file: { buffer: Buffer; mimeType: string; filename: string },
+  fromPhoneNumberId?: string
+): Promise<string> {
+  const { phoneNumberId: defaultId, base } = config();
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", file.mimeType);
+  form.append("file", new Blob([new Uint8Array(file.buffer)], { type: file.mimeType }), file.filename);
+
+  const res = await graphFetch(
+    `${base}/${fromPhoneNumberId || defaultId}/media`,
+    { method: "POST", body: form },
+    MEDIA_TIMEOUT_MS
+  );
+  if (!res.ok) return failFrom(res);
+  const body = (await res.json()) as { id?: string };
+  if (!body.id) throw new WhatsAppApiError("Meta no devolvió el id del archivo", 502);
+  return body.id;
+}
+
 /** Lo que pide `POST /{waba-id}/message_templates` para crear una plantilla. */
 export type NewGraphTemplate = {
   name: string;
@@ -278,6 +348,7 @@ export type NewGraphTemplate = {
         text: string;
         example?: { body_text?: string[][] };
       }
+    | { type: "HEADER"; format: "DOCUMENT" | "IMAGE"; example: { header_handle: string[] } }
     | { type: "BUTTONS"; buttons: NewGraphButton[] }
   )[];
 };

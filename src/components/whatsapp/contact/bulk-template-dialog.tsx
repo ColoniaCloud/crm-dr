@@ -60,7 +60,17 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
   const lines = useSendLines();
   const line = lines?.find((l) => l.primary);
   const several = (lines?.length ?? 0) > 1;
-  const { templates, loading, error: loadError } = useLineTemplates(line?.key, lines !== null);
+  const { templates: loaded, loading, error: loadError } = useLineTemplates(line?.key, lines !== null);
+  // El envío masivo todavía no adjunta archivos: esas plantillas se listan, pero no se eligen.
+  const templates = useMemo(
+    () =>
+      loaded.map((t) =>
+        t.headerMedia && !t.unsupported
+          ? { ...t, unsupported: "Lleva un PDF o una imagen: el envío masivo todavía no adjunta archivos" }
+          : t
+      ),
+    [loaded]
+  );
   const [phase, setPhase] = useState<Phase>({ kind: "pick" });
 
   const [sources, setSources] = useState<VariableSource[]>([]);

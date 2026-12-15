@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   // 200 para toda la cuenta —compartida con decenas de sitios—, y el 9/09/2026
   // eso dejo el CRM caido media hora en bucle de reinicio. Ver
   // docs/incidente-2026-09-09-crm-caido.md en la raiz del proyecto.
-  experimental: { cpus: 4 },
+  experimental: { cpus: 4, proxyClientMaxBodySize: "20mb" },
   serverExternalPackages: ["@prisma/client", "bcryptjs", "nodemailer", "pino", "pino-pretty", "imapflow", "mailparser"],
   poweredByHeader: false,
   turbopack: {

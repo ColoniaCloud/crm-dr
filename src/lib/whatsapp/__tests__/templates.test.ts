@@ -28,10 +28,10 @@ describe("toInboxTemplates", () => {
     expect(toInboxTemplates([t({})])[0].variableCount).toBe(0);
   });
 
-  it("marca como no soportadas las de encabezado multimedia, variables con nombre o botón con link variable", () => {
+  it("marca como no soportadas las de encabezado de video, variables con nombre o botón con link variable", () => {
     const out = Object.fromEntries(
       toInboxTemplates([
-        t({ name: "con_imagen", components: [{ type: "HEADER", format: "IMAGE" }, { type: "BODY", text: "x" }] }),
+        t({ name: "con_video", components: [{ type: "HEADER", format: "VIDEO" }, { type: "BODY", text: "x" }] }),
         t({ name: "con_nombre", components: [{ type: "BODY", text: "Hola {{nombre}}" }] }),
         t({
           name: "con_boton",
@@ -41,7 +41,7 @@ describe("toInboxTemplates", () => {
       ]).map((x) => [x.name, x])
     );
 
-    expect(out.con_imagen.unsupported).toBeTruthy();
+    expect(out.con_video.unsupported).toBeTruthy();
     expect(out.con_nombre.unsupported).toBeTruthy();
     expect(out.con_boton.unsupported).toBeTruthy();
     expect(out.con_encabezado_texto.unsupported).toBeUndefined();

@@ -7,8 +7,10 @@ import {
   type NewGraphTemplate,
 } from "@/lib/whatsapp/client";
 import {
+  isHeaderMedia,
   normalizeButtonPhone,
   stateOf,
+  type HeaderMedia,
   validateNewTemplate,
   type NewTemplateInput,
   type TemplateButton,
@@ -35,9 +37,10 @@ export {
  * se guarda 5 minutos en memoria (cambian muy de vez en cuando y la pantalla las
  * pide cada vez que se abre un chat).
  *
- * Desde la bandeja solo se pueden mandar las plantillas que se completan con
- * variables **numéricas del cuerpo** ({{1}}, {{2}}...). Las que llevan un
- * encabezado con imagen o documento, o botones que piden un dato al enviar, se
+ * Desde la bandeja se mandan las plantillas que se completan con variables
+ * **numéricas del cuerpo** ({{1}}, {{2}}...) y, si el encabezado es un documento
+ * o una imagen, con el archivo que se adjunta al enviar (`headerMedia`). Las que
+ * llevan un encabezado de video o botones que piden un dato al enviar, se
  * listan pero marcadas como no soportadas, para que el equipo sepa que existen y
  * por qué no se pueden elegir. Los botones fijos (respuesta rápida, link sin
  * variable, llamada) no piden nada: van solos con la plantilla.
@@ -50,6 +53,8 @@ export type InboxTemplate = {
   /** Texto del cuerpo, con los {{n}} sin reemplazar. */
   body: string;
   header?: string;
+  /** Si el encabezado es un archivo: hay que adjuntarlo al enviar. */
+  headerMedia?: HeaderMedia;
   footer?: string;
   /** Cuántas variables pide el cuerpo ({{1}}..{{n}}). */
   variableCount: number;
@@ -104,6 +109,7 @@ function toInboxTemplate(t: GraphTemplate): InboxTemplate {
     category: t.category ?? "",
     body,
     header: headerPart?.format === "TEXT" ? headerPart.text : undefined,
+    ...(isHeaderMedia(headerPart?.format) ? { headerMedia: headerPart.format } : {}),
     footer,
     variableCount,
     ...(buttons.length ? { buttons: toButtonViews(buttons) } : {}),
@@ -130,8 +136,8 @@ function unsupportedReason(
   header: { format?: string; text?: string } | undefined,
   buttons: GraphButton[]
 ): string | undefined {
-  if (header && header.format && header.format !== "TEXT") {
-    return "Lleva un encabezado con imagen, video o documento";
+  if (header && header.format && header.format !== "TEXT" && !isHeaderMedia(header.format)) {
+    return "Lleva un encabezado con video o ubicación";
   }
   if (header?.text && /\{\{/.test(header.text)) return "El encabezado lleva variables";
   if (/\{\{\s*[^\d\s}][^}]*\}\}/.test(body)) return "Usa variables con nombre en lugar de {{1}}, {{2}}";
@@ -161,6 +167,7 @@ export function toTemplateRows(raw: GraphTemplate[]): TemplateRow[] {
         state: stateOf(t.status),
         body: parts.find((c) => c.type === "BODY")?.text ?? "",
         header: header?.format === "TEXT" ? header.text : undefined,
+        ...(header?.format && header.format !== "TEXT" ? { headerFormat: header.format } : {}),
         footer: parts.find((c) => c.type === "FOOTER")?.text,
         rejectedReason: t.rejected_reason && t.rejected_reason !== "NONE" ? t.rejected_reason : undefined,
         ...(buttonsOf(parts).length ? { buttons: toButtonViews(buttonsOf(parts)) } : {}),
@@ -202,7 +209,11 @@ export async function submitNewTemplate(t: NewTemplateInput, wabaId = "") {
   if (problem) throw new Error(problem);
 
   const components: NewGraphTemplate["components"] = [];
-  if (t.header?.trim()) components.push({ type: "HEADER", format: "TEXT", text: t.header.trim() });
+  if (t.headerMedia) {
+    components.push({ type: "HEADER", format: t.headerMedia.format, example: { header_handle: [t.headerMedia.handle.trim()] } });
+  } else if (t.header?.trim()) {
+    components.push({ type: "HEADER", format: "TEXT", text: t.header.trim() });
+  }
   const variables = new Set([...t.body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => m[1])).size;
   components.push({
     type: "BODY",

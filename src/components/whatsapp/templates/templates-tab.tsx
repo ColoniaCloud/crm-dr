@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { Loader2, Plus, RefreshCw, Send, Trash2 } from "@/components/icons";
+import { Loader2, Paperclip, Plus, RefreshCw, Send, Trash2 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import type { LineChoice } from "@/lib/whatsapp/lines";
 import { withLine } from "@/lib/whatsapp/line-url";
@@ -16,6 +16,12 @@ import { LineTag } from "../line-tag";
 import { NewTemplateDialog } from "./new-template-dialog";
 import { SendNowDialog } from "./send-now-dialog";
 import { TemplateButtonsPreview } from "./template-buttons";
+
+const HEADER_FORMAT_LABEL: Record<string, string> = {
+  DOCUMENT: "Lleva un PDF adjunto",
+  IMAGE: "Lleva una imagen",
+  VIDEO: "Lleva un video",
+};
 
 const STATE: Record<TemplateState, { label: string; className: string }> = {
   approved: { label: "Aprobada", className: "border-green-500/30 bg-green-500/10 text-green-600" },
@@ -192,6 +198,12 @@ export function TemplatesTab({ onOpenChat }: { onOpenChat: (line: string, peer: 
               {t.systemUse ? " · La usan los avisos automáticos" : ""}
             </p>
             <div className="mt-3 whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">
+              {t.headerFormat && (
+                <p className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Paperclip className="size-3.5 shrink-0" aria-hidden />
+                  {HEADER_FORMAT_LABEL[t.headerFormat] ?? "Lleva un archivo adjunto"}
+                </p>
+              )}
               {t.header && <p className="mb-1 font-semibold">{t.header}</p>}
               {t.body}
               {t.footer && <p className="mt-2 text-xs text-muted-foreground">{t.footer}</p>}
