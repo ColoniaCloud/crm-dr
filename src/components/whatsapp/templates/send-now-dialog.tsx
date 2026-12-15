@@ -16,7 +16,7 @@ import type { LineTemplateRow } from "@/lib/whatsapp/template-rules";
 import { LineTag } from "../line-tag";
 import { sendTemplateTo } from "../contact/send-template";
 import { MediaField, type UploadedMedia } from "../media-field";
-import { SendLinePicker, useLineTemplates } from "../send-lines";
+import { SendLinePicker, useLineTemplates, useRecipientName } from "../send-lines";
 import { TemplateButtonsPreview } from "./template-buttons";
 
 /**
@@ -57,7 +57,12 @@ export function SendNowDialog({
 
   const normalized = normalizeWhatsappNumber(number);
   const valid = isPlausibleWhatsappNumber(normalized);
-  const params = Array.from({ length: sendable?.variableCount ?? 0 }, (_, i) => values[i] ?? "");
+  // La variable 1 es el nombre del contacto del CRM con ese número, mientras nadie la escriba a mano.
+  const recipientName = useRecipientName(valid ? peerKey(normalized) : null);
+  const [firstTyped, setFirstTyped] = useState(false);
+  const params = Array.from({ length: sendable?.variableCount ?? 0 }, (_, i) =>
+    i === 0 && !firstTyped && recipientName ? recipientName : (values[i] ?? "")
+  );
   const needsMedia = Boolean(sendable?.headerMedia);
   const complete = params.every((p) => p.trim().length > 0) && (!needsMedia || Boolean(media?.id));
   const preview = fillTemplate(template.body, params);
@@ -191,8 +196,14 @@ export function SendNowDialog({
                   id={`send-now-var-${i}`}
                   value={value}
                   maxLength={1000}
-                  onChange={(e) => setValues((prev) => ({ ...prev, [i]: e.target.value }))}
+                  onChange={(e) => {
+                    if (i === 0) setFirstTyped(true);
+                    setValues((prev) => ({ ...prev, [i]: e.target.value }));
+                  }}
                 />
+                {i === 0 && !firstTyped && recipientName && (
+                  <p className="text-xs text-muted-foreground">Es el nombre del contacto en el CRM. Podés cambiarlo.</p>
+                )}
               </div>
             ))}
           </div>

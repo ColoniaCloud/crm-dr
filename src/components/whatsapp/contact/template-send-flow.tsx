@@ -62,6 +62,8 @@ export function TemplateSendFlow({
         error={sendError}
         lineLabel={several ? line?.label : undefined}
         line={line?.key}
+        peer={peer}
+        contactId={contactId}
         onClose={() => {
           setPicked(null);
           setSendError(null);

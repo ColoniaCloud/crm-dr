@@ -377,3 +377,33 @@ describe("dos líneas: cada una con su bandeja", () => {
     expect(await getPeerStatus(CUSTOMER_WA, NATI)).toMatchObject({ hasConversation: true, windowOpen: true });
   });
 });
+
+describe("nombre para la variable {{1}} de una plantilla", () => {
+  const person = (data: Record<string, unknown>) =>
+    fakePrisma.contact.create({ data: { type: "CLIENT", firstName: "Laura", lastName: "Gómez", company: null, whatsapp: CUSTOMER_WA, ...data } });
+
+  it("es la persona de la ficha del CRM, sin la empresa", async () => {
+    const { getRecipientName } = await import("@/lib/whatsapp/inbox");
+    await person({ company: "Taller Sur" });
+    expect(await getRecipientName(CUSTOMER_WA)).toBe("Laura Gómez");
+  });
+
+  it("si se sabe la ficha desde la que se manda, manda esa", async () => {
+    const { getRecipientName } = await import("@/lib/whatsapp/inbox");
+    await person({});
+    const otra = await person({ firstName: "Marta", lastName: "Ruiz", whatsapp: "5491100000000" });
+    expect(await getRecipientName(CUSTOMER_WA, String(otra.id))).toBe("Marta Ruiz");
+  });
+
+  it("una ficha sin nombre (llamada como su teléfono) usa el nombre de perfil de WhatsApp", async () => {
+    const { getRecipientName } = await import("@/lib/whatsapp/inbox");
+    await person({ firstName: CUSTOMER_WA, lastName: "" });
+    await fakePrisma.whatsAppCloudContact.create({ data: { waId: CUSTOMER_WA, name: "Lau G" } });
+    expect(await getRecipientName(CUSTOMER_WA)).toBe("Lau G");
+  });
+
+  it("sin ficha ni nombre de perfil no hay nombre", async () => {
+    const { getRecipientName } = await import("@/lib/whatsapp/inbox");
+    expect(await getRecipientName(CUSTOMER_WA)).toBeNull();
+  });
+});

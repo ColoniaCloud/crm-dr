@@ -11,11 +11,13 @@ import { FileText, Loader2, Send } from "@/components/icons";
 import { fillTemplate } from "@/lib/whatsapp/message-view";
 import type { InboxTemplate } from "@/lib/whatsapp/templates";
 import { MediaField, type UploadedMedia } from "../media-field";
+import { useRecipientName } from "../send-lines";
 import { TemplateButtonsPreview } from "../templates/template-buttons";
 
 /**
  * Completa y manda una plantilla aprobada. Muestra el texto como va a llegarle
- * al cliente, con las variables reemplazadas a medida que se escriben.
+ * al cliente, con las variables reemplazadas a medida que se escriben. La primera
+ * variable arranca con el nombre del contacto del CRM (se puede cambiar).
  */
 export function TemplateDialog({
   template,
@@ -25,6 +27,8 @@ export function TemplateDialog({
   onSend,
   lineLabel,
   line,
+  peer,
+  contactId,
 }: {
   template: InboxTemplate | null;
   sending: boolean;
@@ -35,15 +39,25 @@ export function TemplateDialog({
   lineLabel?: string;
   /** La clave de la línea por la que sale: el archivo se sube a ese número. */
   line?: string;
+  /** A quién se le manda (número normalizado): de su ficha sale el nombre de la variable {{1}}. */
+  peer?: string;
+  /** La ficha del CRM, si ya se sabe cuál. */
+  contactId?: string;
 }) {
-  const [params, setParams] = useState<string[]>([]);
+  const recipientName = useRecipientName(template ? peer : null, contactId);
+  const [typed, setTyped] = useState<string[]>([]);
+  const [firstTyped, setFirstTyped] = useState(false);
   const [media, setMedia] = useState<UploadedMedia | null>(null);
 
   // Al abrir otra plantilla se vacían las variables y el archivo.
   useEffect(() => {
-    setParams(template ? Array.from({ length: template.variableCount }, () => "") : []);
+    setTyped(template ? Array.from({ length: template.variableCount }, () => "") : []);
+    setFirstTyped(false);
     setMedia(null);
   }, [template]);
+
+  // La variable 1 es el nombre del contacto mientras nadie la haya escrito a mano.
+  const params = typed.map((value, i) => (i === 0 && !firstTyped && recipientName ? recipientName : value));
 
   const preview = useMemo(() => (template ? fillTemplate(template.body, params) : ""), [template, params]);
   const complete = params.every((p) => p.trim().length > 0) && (!template?.headerMedia || Boolean(media?.id));
@@ -92,8 +106,14 @@ export function TemplateDialog({
                       id={`wa-var-${i}`}
                       value={value}
                       maxLength={1000}
-                      onChange={(e) => setParams((prev) => prev.map((p, j) => (j === i ? e.target.value : p)))}
+                      onChange={(e) => {
+                        if (i === 0) setFirstTyped(true);
+                        setTyped((prev) => prev.map((p, j) => (j === i ? e.target.value : p)));
+                      }}
                     />
+                    {i === 0 && !firstTyped && recipientName && (
+                      <p className="text-xs text-muted-foreground">Es el nombre del contacto en el CRM. Podés cambiarlo.</p>
+                    )}
                   </div>
                 ))}
               </div>

@@ -171,6 +171,45 @@ async function namesFor(groups: { key: string; contactId: string | null }[]) {
   return { contacts, profiles };
 }
 
+/** Un nombre que sirva para saludar: con alguna letra (una ficha sin nombre se llama como su teléfono). */
+const looksLikeName = (s: string) => /\p{L}/u.test(s);
+
+/**
+ * Con qué nombre llamar a un número en una plantilla («Hola {{1}}»): la persona de
+ * su ficha del CRM (la que se manda o, si no se sabe, la que tiene ese número) y,
+ * si la ficha no tiene nombre, el de perfil de WhatsApp. `null` si no hay ninguno.
+ */
+export async function getRecipientName(peer: string, contactId?: string | null): Promise<string | null> {
+  const key = peerKey(peer);
+  const variants = peerVariants(key);
+
+  const id =
+    (contactId ? (await prisma.contact.findUnique({ where: { id: contactId }, select: { id: true } }))?.id : null) ??
+    (
+      await prisma.whatsAppCloudMessage.findFirst({
+        where: { contactId: { not: null }, OR: [{ direction: "inbound", from: { in: variants } }, { direction: "outbound", to: { in: variants } }] },
+        orderBy: { timestamp: "desc" },
+        select: { contactId: true },
+      })
+    )?.contactId ??
+    (await resolveContactForPeer({ waId: key, allowCreate: false }));
+
+  if (id) {
+    const c = await prisma.contact.findUnique({ where: { id }, select: { firstName: true, lastName: true, company: true } });
+    const person = `${c?.firstName ?? ""} ${c?.lastName ?? ""}`.trim();
+    if (looksLikeName(person)) return person;
+    const company = c?.company?.trim();
+    if (company && looksLikeName(company)) return company;
+  }
+
+  const profile = await prisma.whatsAppCloudContact.findFirst({
+    where: { waId: { in: variants }, name: { not: null } },
+    select: { name: true },
+  });
+  const name = profile?.name?.trim();
+  return name && looksLikeName(name) ? name : null;
+}
+
 // ─── Hilo ────────────────────────────────────────────────────────────────────
 
 const PAGE = 60;

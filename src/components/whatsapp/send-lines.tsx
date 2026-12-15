@@ -83,3 +83,28 @@ export function SendLinePicker({
     </div>
   );
 }
+
+/**
+ * El nombre del contacto del CRM al que se le va a mandar una plantilla, para
+ * completar su primera variable («Hola {{1}}»). `null` mientras carga o si no hay
+ * ficha ni nombre de perfil; sin número (todavía no escrito) no consulta nada.
+ */
+export function useRecipientName(peer: string | null | undefined, contactId?: string): string | null {
+  const [found, setFound] = useState<{ key: string; name: string | null } | null>(null);
+  const key = peer ? `${peer}|${contactId ?? ""}` : null;
+
+  useEffect(() => {
+    if (!peer || !key) return;
+    let cancelled = false;
+    const query = contactId ? `?contactId=${encodeURIComponent(contactId)}` : "";
+    fetch(`/api/whatsapp/peers/${encodeURIComponent(peer)}/name${query}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { name: null }))
+      .catch(() => ({ name: null }))
+      .then((data) => !cancelled && setFound({ key, name: typeof data.name === "string" ? data.name : null }));
+    return () => {
+      cancelled = true;
+    };
+  }, [peer, contactId, key]);
+
+  return key && found?.key === key ? found.name : null;
+}

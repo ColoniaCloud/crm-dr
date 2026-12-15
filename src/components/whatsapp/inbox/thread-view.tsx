@@ -235,6 +235,8 @@ export function ThreadView({
         sending={sending}
         error={picked ? sendError : null}
         line={line}
+        peer={peer}
+        contactId={thread?.contactId ?? undefined}
         onClose={() => setPicked(null)}
         onSend={sendTemplate}
       />
