@@ -29,6 +29,12 @@ export interface PriceListProduct extends ProductPrices {
   subcategory: string | null;
   width: unknown;
   length: unknown;
+  vlt: number | null;
+  uvr: number | null;
+  ir: number | null;
+  thicknessValue: unknown;
+  thicknessUnit: string | null;
+  warrantyYears: number | null;
 }
 
 export interface PriceListRow {
@@ -38,6 +44,11 @@ export interface PriceListRow {
   /** Metros. */
   width: number | null;
   length: number | null;
+  vlt: number | null;
+  uvr: number | null;
+  ir: number | null;
+  thickness: string | null;
+  warrantyYears: number | null;
   /** En la moneda de la lista. `promo` no null = `list` va tachado. */
   list: number | null;
   promo: number | null;
@@ -120,6 +131,18 @@ const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" })
 /** Lo que se paga por el rollo: el promocional si lo hay y, si no, el de lista. Sin precio, al final. */
 const price = (r: PriceListRow) => r.promo ?? r.list ?? Infinity;
 
+function thickness(value: unknown, unit: string | null): string | null {
+  const amount = positive(value as number | string | null);
+  if (amount === null) return null;
+  const formatted = amount.toLocaleString("es-AR", { maximumFractionDigits: 2 });
+  const label = unit === "ply" ? "Ply" : unit === "mil" ? "mil" : unit;
+  return `${formatted}${label ?? ""}`;
+}
+
+function nonNegative(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 export function buildPriceList(
   products: PriceListProduct[],
   currency: PriceListCurrency,
@@ -139,6 +162,11 @@ export function buildPriceList(
     type,
     width: positive(p.width as number | null),
     length: positive(p.length as number | null),
+    vlt: nonNegative(p.vlt),
+    uvr: nonNegative(p.uvr),
+    ir: nonNegative(p.ir),
+    thickness: thickness(p.thicknessValue, p.thicknessUnit),
+    warrantyYears: nonNegative(p.warrantyYears),
     list: money(positive(p.listPriceUsd)),
     promo: money(activePromoUsd(p)),
     meter: money(positive(p.meterPriceUsd)),

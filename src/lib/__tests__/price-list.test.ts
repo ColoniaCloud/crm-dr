@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildPriceList, filmType, roundArs, type PriceListProduct } from "@/lib/price-list";
+import { buildPriceListPdf } from "@/lib/price-list-pdf";
 
 const base: PriceListProduct = {
   name: "Kryon 05",
@@ -13,6 +14,12 @@ const base: PriceListProduct = {
   subcategory: null,
   width: "1.52",
   length: "30",
+  vlt: 5,
+  uvr: 99,
+  ir: 85,
+  thicknessValue: "2",
+  thicknessUnit: "ply",
+  warrantyYears: 10,
   listPriceUsd: "200",
   promoPriceUsd: null,
   meterPriceUsd: null,
@@ -111,8 +118,35 @@ describe("lista de precios", () => {
       "USD",
       null,
     ).automotive;
-    expect(a).toMatchObject({ width: 1.52, length: 30, list: 200, promo: 180, meter: 12 });
+    expect(a).toMatchObject({
+      width: 1.52, length: 30, vlt: 5, uvr: 99, ir: 85, thickness: "2Ply", warrantyYears: 10,
+      list: 200, promo: 180, meter: 12,
+    });
     expect(b).toMatchObject({ list: 200, promo: null, meter: null });
+  });
+
+  it("incluye la unidad del espesor y deja vacíos los datos técnicos faltantes", () => {
+    const rows = buildPriceList([
+      { ...base, name: "mil", thicknessValue: "1.5", thicknessUnit: "mil" },
+      {
+        ...base, name: "sin datos", vlt: null, uvr: null, ir: null, thicknessValue: null,
+        thicknessUnit: null, warrantyYears: null,
+      },
+      { ...base, name: "cero", vlt: 0, uvr: 0, ir: 0, warrantyYears: 0 },
+    ], "USD", null).automotive;
+    const mil = rows.find((row) => row.name === "mil")!;
+    const missing = rows.find((row) => row.name === "sin datos")!;
+    const zero = rows.find((row) => row.name === "cero")!;
+
+    expect(mil.thickness).toBe("1,5mil");
+    expect(missing).toMatchObject({ vlt: null, uvr: null, ir: null, thickness: null, warrantyYears: null });
+    expect(zero).toMatchObject({ vlt: 0, uvr: 0, ir: 0, warrantyYears: 0 });
+    expect(buildPriceList([base], "USD", null).automotive[0].thickness).toBe("2Ply");
+  });
+
+  it("genera el PDF con los nuevos campos técnicos", () => {
+    const list = buildPriceList([base], "USD", null);
+    expect(buildPriceListPdf(list, new Date("2026-12-15T12:00:00Z")).subarray(0, 4).toString()).toBe("%PDF");
   });
 
   it("en pesos redondea a miles como la web, y sin cotización no arma nada", () => {

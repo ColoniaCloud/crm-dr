@@ -29,7 +29,7 @@ const M = 14;
 const TABLE_TOP = 38;
 /** Desde acá para abajo es el pie. */
 const TABLE_BOTTOM = 172;
-const HEAD_H = 9;
+const HEAD_H = 11;
 
 const BODY = "DMSans";
 
@@ -178,25 +178,28 @@ function rowHeight(rows: number): number {
 function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["currency"]) {
   const h = rowHeight(rows.length);
   const fontSize = h >= 7.5 ? 10.5 : h >= 6.4 ? 9.5 : 8.5;
-  const PAD = 4;
-  const LIST_COL = 4;
-  const PROMO_COL = 5;
-  /** Desde «Ancho» en adelante son números, alineados a la derecha. */
-  const FIRST_NUMBER_COL = 2;
+  const PAD = 2.5;
+  const LIST_COL = 8;
+  const PROMO_COL = 9;
 
   autoTable(doc, {
     startY: TABLE_TOP,
     margin: { left: M, right: M, top: TABLE_TOP, bottom: doc.internal.pageSize.getHeight() - TABLE_BOTTOM },
     theme: "grid",
-    head: [["Nombre del rollo", "Tipo", "Ancho", "Largo", "Precio de lista", "Precio promocional", "Precio metro lineal"]],
+    head: [["Nombre del rollo", "Tipo", "VLT", "UVR", "IRR", "Espesor", "Ancho", "Largo", "Precio de lista", "Precio promocional", "Precio por metro", "Garantía"]],
     body: rows.map((r) => [
       r.name,
       r.type ?? "—",
+      r.vlt === null ? "—" : `${r.vlt}%`,
+      r.uvr === null ? "—" : `${r.uvr}%`,
+      r.ir === null ? "—" : `${r.ir}%`,
+      r.thickness ?? "—",
       meters(r.width),
       meters(r.length),
       price(r.list, currency, "Consultar"),
       price(r.promo, currency, "—"),
       price(r.meter, currency, "—"),
+      r.warrantyYears === null ? "—" : `${r.warrantyYears} ${r.warrantyYears === 1 ? "año" : "años"}`,
     ]),
     styles: {
       font: BODY,
@@ -208,20 +211,25 @@ function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["curren
       minCellHeight: h,
       cellPadding: { top: 0.4, bottom: 0.4, left: PAD, right: PAD },
     },
-    headStyles: { fillColor: BLACK, textColor: 255, fontStyle: "bold", fontSize: 9, minCellHeight: HEAD_H, lineColor: BLACK },
+    headStyles: { fillColor: BLACK, textColor: 255, fontStyle: "bold", fontSize: 8, minCellHeight: HEAD_H, lineColor: BLACK },
     columnStyles: {
       0: { cellWidth: "auto", fontStyle: "bold", fillColor: TINT },
-      1: { cellWidth: 54 },
-      2: { cellWidth: 20, halign: "right" },
-      3: { cellWidth: 20, halign: "right" },
-      4: { cellWidth: 35, halign: "right" },
-      5: { cellWidth: 40, halign: "right" },
-      6: { cellWidth: 40, halign: "right" },
+      1: { cellWidth: 34 },
+      2: { cellWidth: 10, halign: "right" },
+      3: { cellWidth: 10, halign: "right" },
+      4: { cellWidth: 10, halign: "right" },
+      5: { cellWidth: 18, halign: "right" },
+      6: { cellWidth: 16, halign: "right" },
+      7: { cellWidth: 16, halign: "right" },
+      8: { cellWidth: 30, halign: "right" },
+      9: { cellWidth: 34, halign: "right" },
+      10: { cellWidth: 30, halign: "right" },
+      11: { cellWidth: 18, halign: "right" },
     },
     rowPageBreak: "avoid",
     didParseCell: (data) => {
       // Los títulos de las columnas numéricas, alineados con sus números.
-      if (data.section === "head" && data.column.index >= FIRST_NUMBER_COL) data.cell.styles.halign = "right";
+      if (data.section === "head" && data.column.index > 1) data.cell.styles.halign = "right";
       if (data.section !== "body") return;
       const row = rows[data.row.index];
       if (data.column.index === LIST_COL && row.promo !== null) data.cell.styles.textColor = MUTED;

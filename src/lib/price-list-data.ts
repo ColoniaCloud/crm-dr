@@ -13,6 +13,7 @@ export async function loadPriceList(currency: PriceListCurrency): Promise<PriceL
         name: true, category: true, brand: true, sku: true, webLine: true,
         active: true, webPublished: true, width: true, length: true,
         technology: true, subcategory: true,
+        vlt: true, uvr: true, ir: true, thicknessValue: true, thicknessUnit: true, warrantyYears: true,
         listPriceUsd: true, promoPriceUsd: true, meterPriceUsd: true,
         webPriceUsd: true, webPriceAuto: true,
       },

@@ -137,11 +137,16 @@ function Section({ title, rows, money }: {
                 <TableRow>
                   <TableHead>Nombre del rollo</TableHead>
                   <TableHead className="hidden sm:table-cell">Tipo</TableHead>
+                  <TableHead className="hidden sm:table-cell text-right">VLT</TableHead>
+                  <TableHead className="hidden sm:table-cell text-right">UVR</TableHead>
+                  <TableHead className="hidden sm:table-cell text-right">IRR</TableHead>
+                  <TableHead className="hidden sm:table-cell text-right">Espesor</TableHead>
                   <TableHead className="hidden sm:table-cell text-right">Ancho</TableHead>
                   <TableHead className="hidden sm:table-cell text-right">Largo</TableHead>
                   <TableHead className="text-right">Precio de lista</TableHead>
                   <TableHead className="text-right">Precio promocional</TableHead>
-                  <TableHead className="hidden sm:table-cell text-right">Precio metro lineal</TableHead>
+                  <TableHead className="hidden sm:table-cell text-right">Precio por metro</TableHead>
+                  <TableHead className="hidden sm:table-cell text-right">Garantía</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -149,6 +154,10 @@ function Section({ title, rows, money }: {
                   <TableRow key={`${r.name}-${i}`}>
                     <TableCell className="font-medium sm:whitespace-nowrap">{r.name}</TableCell>
                     <TableCell className="hidden sm:table-cell whitespace-nowrap">{r.type ?? "—"}</TableCell>
+                    <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{r.vlt === null ? "—" : `${r.vlt}%`}</TableCell>
+                    <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{r.uvr === null ? "—" : `${r.uvr}%`}</TableCell>
+                    <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{r.ir === null ? "—" : `${r.ir}%`}</TableCell>
+                    <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{r.thickness ?? "—"}</TableCell>
                     <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{meters(r.width)}</TableCell>
                     <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{meters(r.length)}</TableCell>
                     <TableCell className={`text-right tabular-nums whitespace-nowrap ${r.promo !== null ? "text-muted-foreground line-through" : ""}`}>
@@ -156,6 +165,9 @@ function Section({ title, rows, money }: {
                     </TableCell>
                     <TableCell className="text-right tabular-nums whitespace-nowrap font-semibold">{money(r.promo)}</TableCell>
                     <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">{money(r.meter)}</TableCell>
+                    <TableCell className="hidden sm:table-cell text-right tabular-nums whitespace-nowrap">
+                      {r.warrantyYears === null ? "—" : `${r.warrantyYears} ${r.warrantyYears === 1 ? "año" : "años"}`}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
