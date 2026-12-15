@@ -1,25 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { TemplateLineInfo } from "@/lib/whatsapp/lines";
+import type { LineChoice } from "@/lib/whatsapp/lines";
 import { withLine } from "@/lib/whatsapp/line-url";
 import type { InboxTemplate } from "@/lib/whatsapp/templates";
 import { LineSwitcher } from "./line-switcher";
 
 /**
- * Desde qué líneas puede mandar plantillas quien mira (ver `templateLinesFor`).
- * `null` mientras carga; `[]` si no se pudo saber, y entonces se manda sin línea
- * y decide el servidor.
+ * Las líneas que puede usar quien mira, para elegir desde cuál mandar. `null`
+ * mientras carga; `[]` si no se pudo saber, y entonces se manda sin línea y
+ * decide el servidor.
  */
-export function useSendLines(): TemplateLineInfo[] | null {
-  const [lines, setLines] = useState<TemplateLineInfo[] | null>(null);
+export function useSendLines(): LineChoice[] | null {
+  const [lines, setLines] = useState<LineChoice[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/whatsapp/lines?for=templates", { cache: "no-store" })
       .then(async (res) => {
         if (!res.ok) throw new Error();
-        const data = (await res.json()) as { lines?: TemplateLineInfo[] };
+        const data = (await res.json()) as { lines?: LineChoice[] };
         if (!cancelled) setLines(data.lines ?? []);
       })
       .catch(() => !cancelled && setLines([]));
@@ -63,17 +63,19 @@ export function SendLinePicker({
   lines,
   value,
   onChange,
+  title = "Enviar desde:",
 }: {
-  lines: TemplateLineInfo[];
+  lines: LineChoice[];
   value: string;
   onChange: (key: string) => void;
+  title?: string;
 }) {
   if (lines.length < 2) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-xs text-muted-foreground">Enviar desde:</span>
+      <span className="text-xs text-muted-foreground">{title}</span>
       <LineSwitcher
-        label="Línea desde la que se envía la plantilla"
+        label={title}
         lines={lines.map((l) => ({ key: l.key, label: l.label, awaiting: 0 }))}
         value={value}
         onChange={onChange}

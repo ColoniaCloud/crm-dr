@@ -1,17 +1,14 @@
 import { NextResponse } from "next/server";
 import { createLogger } from "@/lib/logger";
 import { getPeerStatus } from "@/lib/whatsapp/inbox";
-import { requireTemplateLine } from "@/lib/whatsapp/line-access";
+import { requireWhatsAppLine } from "@/lib/whatsapp/line-access";
 import { looksLikeWaNumber, peerKey } from "@/lib/whatsapp/peer";
 
 const log = createLogger("api/whatsapp/peer-status");
 
-/**
- * ¿Ya hay conversación con este número en la línea, y la ventana de 24 h sigue
- * abierta? Solo dos sí/no, así que alcanza con poder enviar plantillas por ella.
- */
+/** ¿Ya hay conversación con este número en la línea de quien pregunta, y la ventana de 24 h sigue abierta? */
 export async function GET(request: Request, { params }: { params: Promise<{ peer: string }> }) {
-  const gate = await requireTemplateLine(request);
+  const gate = await requireWhatsAppLine(request);
   if (!gate.success) return gate.response;
 
   const peer = peerKey((await params).peer);

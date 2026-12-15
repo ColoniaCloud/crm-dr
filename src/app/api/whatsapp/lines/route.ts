@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/api-auth";
 import { createLogger } from "@/lib/logger";
 import { WHATSAPP_ROLES } from "@/lib/whatsapp/access";
 import { listConversations } from "@/lib/whatsapp/inbox";
-import { linesFor, templateLinesFor, type TemplateLineInfo, type WhatsAppLineInfo } from "@/lib/whatsapp/lines";
+import { lineChoice, linesFor, type LineChoice, type WhatsAppLineInfo } from "@/lib/whatsapp/lines";
 
 const log = createLogger("api/whatsapp/lines");
 
@@ -12,8 +12,8 @@ const log = createLogger("api/whatsapp/lines");
  * respuesta en cada una. La pantalla arma con esto el selector (si hay más de
  * una) y el aviso de que en la otra bandeja hay algo sin contestar.
  *
- * Con `?for=templates`, en cambio, las líneas desde las que puede **enviar una
- * plantilla** (pueden ser más que sus bandejas), sin contar conversaciones.
+ * Con `?for=templates`, en cambio, solo las líneas para elegir (con su número),
+ * sin contar conversaciones: es lo que necesitan los botones de enviar plantilla.
  */
 export async function GET(request: Request) {
   const gate = await requireRole(WHATSAPP_ROLES);
@@ -21,13 +21,7 @@ export async function GET(request: Request) {
 
   try {
     if (new URL(request.url).searchParams.get("for") === "templates") {
-      const inboxes = new Set(linesFor(gate.session.user).map((l) => l.key));
-      const lines: TemplateLineInfo[] = templateLinesFor(gate.session.user).map((line) => ({
-        key: line.key,
-        label: line.label,
-        primary: line.primary,
-        inbox: inboxes.has(line.key),
-      }));
+      const lines: LineChoice[] = linesFor(gate.session.user).map(lineChoice);
       return NextResponse.json({ lines });
     }
     const lines: WhatsAppLineInfo[] = await Promise.all(

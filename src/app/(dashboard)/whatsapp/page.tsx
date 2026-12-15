@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { DataUpdateTab } from "@/components/whatsapp/data-update-tab";
 import { WhatsAppInbox } from "@/components/whatsapp/inbox/whatsapp-inbox";
@@ -64,6 +64,7 @@ export default function WhatsAppPage() {
 function WhatsAppScreen() {
   const { data: session, status } = useSession();
   const params = useSearchParams();
+  const router = useRouter();
   const allowed = status === "authenticated" && canUseWhatsApp(session?.user?.role);
 
   // `null` mientras no se sabe; `[]` si no se pudieron cargar (la pantalla sigue
@@ -113,6 +114,14 @@ function WhatsAppScreen() {
   const onPrimary = active?.primary ?? true;
   const currentTab = tab === "datos" && !onPrimary ? "bandeja" : tab;
 
+  // Desde «Enviar ahora»: se va al chat de ese número, en la bandeja de la línea por la que salió.
+  const openChat = (line: string, peer: string) => {
+    setPicked(line);
+    storeLine(line);
+    setTab("bandeja");
+    router.push(`/whatsapp?c=${peer}&l=${line}`);
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -160,11 +169,7 @@ function WhatsAppScreen() {
             />
           </TabsContent>
           <TabsContent value="plantillas">
-            <TemplatesTab
-              key={active?.key ?? "default"}
-              line={active?.key}
-              lineLabel={several ? active?.label : undefined}
-            />
+            <TemplatesTab onOpenChat={openChat} />
           </TabsContent>
           {isSuperAdmin && onPrimary && (
             <TabsContent value="datos" className="space-y-2">

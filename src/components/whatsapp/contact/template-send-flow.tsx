@@ -79,26 +79,22 @@ export function TemplateSendFlow({
             <DialogDescription>
               Mandaste «{done}»{name ? ` a ${name}` : ""}
               {several && line ? ` por ${line.label}` : ""}.{" "}
-              {line?.inbox === false
-                ? "La respuesta llega a la bandeja de esa línea, que la atiende otra persona."
-                : "Si responde, la conversación sigue en la bandeja."}
+              Si responde, la conversación sigue en la bandeja.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={onClose}>
               Cerrar
             </Button>
-            {line?.inbox !== false && (
-              <Button
-                onClick={() => {
-                  onClose();
-                  router.push(line ? `/whatsapp?c=${peer}&l=${line.key}` : `/whatsapp?c=${peer}`);
-                }}
-              >
-                <MessageCircle />
-                Abrir en el Inbox
-              </Button>
-            )}
+            <Button
+              onClick={() => {
+                onClose();
+                router.push(line ? `/whatsapp?c=${peer}&l=${line.key}` : `/whatsapp?c=${peer}`);
+              }}
+            >
+              <MessageCircle />
+              Abrir en el Inbox
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -6,10 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ArrowLeft, ExternalLink, Loader2, Send } from "@/components/icons";
 import type { Thread } from "@/lib/whatsapp/inbox";
-import type { TemplateLineInfo } from "@/lib/whatsapp/lines";
 import { withLine } from "@/lib/whatsapp/line-url";
 import type { InboxTemplate } from "@/lib/whatsapp/templates";
-import { SendLinePicker, useLineTemplates } from "../send-lines";
 import { MessageBubble } from "./message-bubble";
 import { TemplateDialog } from "./template-dialog";
 import { TemplateTools } from "./template-tools";
@@ -34,7 +32,6 @@ export function ThreadView({
   templates,
   templatesLoading,
   templatesError,
-  sendLines,
   onBack,
   onSent,
 }: {
@@ -46,8 +43,6 @@ export function ThreadView({
   templates: InboxTemplate[];
   templatesLoading: boolean;
   templatesError: string | null;
-  /** Desde qué líneas puede mandar plantillas quien mira (la del chat incluida). */
-  sendLines: TemplateLineInfo[];
   onBack: () => void;
   onSent: () => void;
 }) {
@@ -58,14 +53,6 @@ export function ThreadView({
   const [sendError, setSendError] = useState<string | null>(null);
   const [picked, setPicked] = useState<InboxTemplate | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-
-  // La línea por la que sale la plantilla: la del chat, salvo que se elija otra.
-  const [sendKey, setSendKey] = useState<string | null>(null);
-  const [sentElsewhere, setSentElsewhere] = useState<TemplateLineInfo | null>(null);
-  const chatLine = sendLines.find((l) => l.key === line) ?? sendLines[0];
-  const sendLine = sendLines.find((l) => l.key === sendKey) ?? chatLine;
-  const otherLine = sendLine && sendLine.key !== chatLine?.key ? sendLine : null;
-  const other = useLineTemplates(otherLine?.key, Boolean(otherLine));
   const stickToBottom = useRef(true);
 
   const load = useCallback(async () => {
@@ -97,11 +84,11 @@ export function ThreadView({
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [thread?.messages.length, thread?.peer]);
 
-  const send = async (body: Record<string, unknown>, via = line): Promise<boolean> => {
+  const send = async (body: Record<string, unknown>): Promise<boolean> => {
     setSending(true);
     setSendError(null);
     try {
-      const res = await fetch(withLine(`/api/whatsapp/conversations/${encodeURIComponent(peer)}/messages`, via), {
+      const res = await fetch(withLine(`/api/whatsapp/conversations/${encodeURIComponent(peer)}/messages`, line), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -130,12 +117,7 @@ export function ThreadView({
   };
 
   const sendTemplate = async (t: InboxTemplate, params: string[]) => {
-    const body = { kind: "template", name: t.name, language: t.language, params, contactId: thread?.contactId ?? undefined };
-    setSentElsewhere(null);
-    if (!(await send(body, otherLine?.key ?? line))) return;
-    setPicked(null);
-    // Por otra línea no aparece en este chat: hay que decirlo para que no se mande dos veces.
-    setSentElsewhere(otherLine);
+    if (await send({ kind: "template", name: t.name, language: t.language, params })) setPicked(null);
   };
 
   const windowOpen = thread?.windowOpen ?? false;
@@ -205,29 +187,10 @@ export function ThreadView({
       </div>
 
       <footer className="space-y-2 border-t p-3">
-        {sendLine && (
-          <SendLinePicker
-            lines={sendLines}
-            value={sendLine.key}
-            onChange={(key) => {
-              setSendKey(key);
-              setSentElsewhere(null);
-            }}
-          />
-        )}
-        {sentElsewhere && (
-          <p role="status" className="rounded-md bg-muted px-3 py-2 text-xs">
-            Plantilla enviada por {sentElsewhere.label}. No aparece en este chat:{" "}
-            {sentElsewhere.inbox
-              ? "está en la bandeja de esa línea."
-              : "la respuesta llega a la bandeja de esa línea, que la atiende otra persona."}
-          </p>
-        )}
-
         <TemplateTools
-          templates={otherLine ? other.templates : templates}
-          loading={otherLine ? other.loading : templatesLoading}
-          error={otherLine ? other.error : templatesError}
+          templates={templates}
+          loading={templatesLoading}
+          error={templatesError}
           highlight={thread !== null && !windowOpen}
           onPick={(t) => {
             setSendError(null);
@@ -269,7 +232,6 @@ export function ThreadView({
 
       <TemplateDialog
         template={picked}
-        lineLabel={sendLines.length > 1 ? sendLine?.label : undefined}
         sending={sending}
         error={picked ? sendError : null}
         onClose={() => setPicked(null)}

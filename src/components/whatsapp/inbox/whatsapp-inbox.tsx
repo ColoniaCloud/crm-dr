@@ -14,7 +14,7 @@ import type { ConversationSummary } from "@/lib/whatsapp/inbox";
 import { withLine } from "@/lib/whatsapp/line-url";
 import { looksLikeWaNumber, peerKey } from "@/lib/whatsapp/peer";
 import { normalizeWhatsappNumber } from "@/lib/whatsapp/phone";
-import { useLineTemplates, useSendLines } from "../send-lines";
+import { useLineTemplates } from "../send-lines";
 import { ConversationList } from "./conversation-list";
 import { ThreadView } from "./thread-view";
 
@@ -46,7 +46,6 @@ export function WhatsAppInbox({ line, lineLabel }: { line?: string; lineLabel?: 
 
   // Plantillas aprobadas de la cuenta de esta línea (el servidor las cachea 5 minutos).
   const { templates, loading: templatesLoading, error: templatesError } = useLineTemplates(line);
-  const sendLines = useSendLines();
 
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newNumber, setNewNumber] = useState("");
@@ -105,7 +104,6 @@ export function WhatsAppInbox({ line, lineLabel }: { line?: string; lineLabel?: 
               templates={templates}
               templatesLoading={templatesLoading}
               templatesError={templatesError}
-              sendLines={sendLines ?? []}
               onBack={() => setSelected(null)}
               onSent={() => void loadList()}
             />

@@ -5,8 +5,9 @@ import { createLogger } from "@/lib/logger";
 import { esDemo } from "@/lib/demo-context";
 import { logOperatorAction } from "@/lib/notifications";
 import { WhatsAppApiError, isCloudApiConfigured } from "@/lib/whatsapp/client";
-import { requireTemplateLine, requireWhatsAppLine } from "@/lib/whatsapp/line-access";
-import { templatesAccountOf } from "@/lib/whatsapp/lines";
+import { requireWhatsAppLine } from "@/lib/whatsapp/line-access";
+import { lineChoice, templatesAccountOf } from "@/lib/whatsapp/lines";
+import type { LineTemplateRow } from "@/lib/whatsapp/template-rules";
 import { newTemplateSchema } from "@/lib/whatsapp/template-schema";
 import { systemTemplateUses } from "@/lib/whatsapp/notices";
 import { getAllTemplates, getApprovedTemplates, removeTemplate, submitNewTemplate } from "@/lib/whatsapp/templates";
@@ -20,12 +21,13 @@ const log = createLogger("api/whatsapp/templates");
  * todas con su estado —aprobada, en revisión, rechazada, pausada— para la solapa
  * de gestión. `?refresh=1` salta la caché.
  *
- * Las plantillas son de la cuenta de cada línea (`?line=`). Listarlas alcanza con
- * poder enviarlas (`requireTemplateLine`); crearlas y borrarlas exige tener la
- * bandeja de esa línea.
+ * Las plantillas son de la cuenta de cada línea (`?line=`). Con `?all=1&line=all`
+ * se juntan las de todas las líneas de quien pregunta, cada una con `lineKey`
+ * (la pestaña de plantillas); si la cuenta de una línea no responde, las demás
+ * igual se devuelven y el problema va en `errors`.
  */
 export async function GET(request: Request) {
-  const gate = await requireTemplateLine(request);
+  const gate = await requireWhatsAppLine(request, { allowAll: true });
   if (!gate.success) return gate.response;
 
   if (!isCloudApiConfigured()) return NextResponse.json({ templates: [], configured: false });
@@ -33,6 +35,34 @@ export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams;
     const force = params.get("refresh") === "1";
+    if (gate.all) {
+      if (params.get("all") !== "1") return NextResponse.json({ error: "line=all pide también all=1" }, { status: 400 });
+      const uses = systemTemplateUses();
+      const settled = await Promise.allSettled(
+        gate.lines.map(async (line) =>
+          (await getAllTemplates(force, templatesAccountOf(line))).map((t): LineTemplateRow => ({
+            ...t,
+            // Los avisos automáticos salen solo por la línea principal.
+            ...(line.primary && uses[t.name] ? { systemUse: uses[t.name] } : {}),
+            lineKey: line.key,
+          }))
+        )
+      );
+      const failed = settled.flatMap((r, i) =>
+        r.status === "rejected" ? [{ line: gate.lines[i].key, label: gate.lines[i].label }] : []
+      );
+      if (failed.length === gate.lines.length) {
+        log.error({ err: (settled[0] as PromiseRejectedResult).reason }, "Error loading WhatsApp templates");
+        return NextResponse.json({ error: "No se pudieron cargar las plantillas de Meta" }, { status: 502 });
+      }
+      for (const r of settled) if (r.status === "rejected") log.error({ err: r.reason }, "Error loading WhatsApp templates of a line");
+      return NextResponse.json({
+        templates: settled.flatMap((r) => (r.status === "fulfilled" ? r.value : [])),
+        lines: gate.lines.map(lineChoice),
+        failed,
+        configured: true,
+      });
+    }
     const account = templatesAccountOf(gate.line);
     if (params.get("all") === "1") {
       const uses = systemTemplateUses();

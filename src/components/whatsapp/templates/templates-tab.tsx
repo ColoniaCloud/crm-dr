@@ -7,11 +7,14 @@ import { Input } from "@/components/ui/input";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { Loader2, Plus, RefreshCw, Trash2 } from "@/components/icons";
+import { Loader2, Plus, RefreshCw, Send, Trash2 } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import type { LineChoice } from "@/lib/whatsapp/lines";
 import { withLine } from "@/lib/whatsapp/line-url";
-import type { TemplateRow, TemplateState } from "@/lib/whatsapp/template-rules";
+import type { LineTemplateRow, TemplateState } from "@/lib/whatsapp/template-rules";
+import { LineTag } from "../line-tag";
 import { NewTemplateDialog } from "./new-template-dialog";
+import { SendNowDialog } from "./send-now-dialog";
 import { TemplateButtonsPreview } from "./template-buttons";
 
 const STATE: Record<TemplateState, { label: string; className: string }> = {
@@ -44,31 +47,35 @@ const REJECTION: Record<string, string> = {
 };
 
 /**
- * Las plantillas de la cuenta con su estado, y el alta de nuevas.
+ * Las plantillas de todas las líneas de quien mira, juntas y con su estado, y el
+ * alta de nuevas. Cada una lleva una etiqueta de color con la línea (la cuenta de
+ * Meta) a la que pertenece, y un botón «Enviar ahora».
+ *
  * El estado cambia del lado de Meta (revisión), así que se vuelve a pedir cada
  * minuto mientras la pestaña está a la vista.
- *
- * Las plantillas son de la cuenta de cada línea: `line` dice cuál se mira (sin
- * ella, la de por defecto de quien mira) y `lineLabel` viene solo si esa persona
- * puede usar más de una, para decir en cuál se está creando.
  */
-export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: string }) {
-  const [rows, setRows] = useState<TemplateRow[] | null>(null);
+export function TemplatesTab({ onOpenChat }: { onOpenChat: (line: string, peer: string) => void }) {
+  const [rows, setRows] = useState<LineTemplateRow[] | null>(null);
+  const [lines, setLines] = useState<LineChoice[]>([]);
+  const [failed, setFailed] = useState<{ line: string; label: string }[]>([]);
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<TemplateState | "all">("all");
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<TemplateRow | null>(null);
+  const [deleting, setDeleting] = useState<LineTemplateRow | null>(null);
+  const [sending, setSending] = useState<LineTemplateRow | null>(null);
 
   const load = useCallback(async (force: boolean) => {
     setRefreshing(true);
     try {
-      const res = await fetch(withLine(`/api/whatsapp/templates?all=1${force ? "&refresh=1" : ""}`, line), { cache: "no-store" });
+      const res = await fetch(withLine(`/api/whatsapp/templates?all=1${force ? "&refresh=1" : ""}`, "all"), { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "No se pudieron cargar las plantillas");
       setRows(data.templates ?? []);
+      setLines(data.lines ?? []);
+      setFailed(data.failed ?? []);
       setConfigured(data.configured !== false);
       setError(null);
     } catch (e) {
@@ -76,7 +83,7 @@ export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: s
     } finally {
       setRefreshing(false);
     }
-  }, [line]);
+  }, []);
 
   useEffect(() => {
     void load(true);
@@ -85,6 +92,15 @@ export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: s
     }, 60_000);
     return () => clearInterval(id);
   }, [load]);
+
+  const labelOf = (key: string) => lines.find((l) => l.key === key)?.label ?? key;
+  // Desde qué líneas puede salir una plantilla: donde está aprobada con ese nombre e idioma.
+  const optionsFor = (t: LineTemplateRow): LineChoice[] =>
+    lines.filter((l) =>
+      (rows ?? []).some((r) => r.lineKey === l.key && r.name === t.name && r.language === t.language && r.state === "approved")
+    );
+  const sameTemplate = (a: LineTemplateRow, b: LineTemplateRow) =>
+    a.lineKey === b.lineKey && a.name === b.name && a.language === b.language;
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: rows?.length ?? 0 };
@@ -132,6 +148,12 @@ export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: s
           WhatsApp (Cloud API) no está configurado en este entorno.
         </p>
       )}
+      {failed.length > 0 && (
+        <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+          No se pudieron cargar las plantillas de {failed.map((f) => f.label).join(" ni de ")}: Meta no respondió. Las
+          demás se muestran igual.
+        </p>
+      )}
       {error && <p className="text-sm text-destructive">{error}</p>}
       {!rows && !error && (
         <p className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
@@ -146,9 +168,10 @@ export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: s
 
       <ul className="grid gap-3 lg:grid-cols-2">
         {visible.map((t) => (
-          <li key={`${t.name}|${t.language}`} className="rounded-lg border bg-card p-4">
+          <li key={`${t.lineKey}|${t.name}|${t.language}`} className="flex flex-col rounded-lg border bg-card p-4">
             <div className="flex flex-wrap items-center gap-2">
               <p className="min-w-0 truncate font-mono text-sm font-medium">{t.name}</p>
+              {lines.length > 1 && <LineTag lineKey={t.lineKey} label={labelOf(t.lineKey)} />}
               <Badge variant="outline" className={cn("ml-auto shrink-0", STATE[t.state].className)}>
                 {STATE[t.state].label}
               </Badge>
@@ -180,6 +203,17 @@ export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: s
                 Creá una nueva con los cambios.
               </p>
             )}
+            <div className="mt-3 flex justify-end">
+              <Button
+                size="sm"
+                onClick={() => setSending(t)}
+                disabled={t.state !== "approved"}
+                title={t.state === "approved" ? undefined : "Solo se pueden enviar las plantillas aprobadas"}
+              >
+                <Send />
+                Enviar ahora
+              </Button>
+            </div>
           </li>
         ))}
       </ul>
@@ -187,22 +221,31 @@ export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: s
       {deleting && (
         <DeleteTemplateDialog
           template={deleting}
-          line={line}
+          line={deleting.lineKey}
+          lineLabel={lines.length > 1 ? labelOf(deleting.lineKey) : undefined}
           onClose={() => setDeleting(null)}
           onDeleted={() => {
             const gone = deleting;
             setDeleting(null);
-            setRows((prev) => prev?.filter((r) => !(r.name === gone.name && r.language === gone.language)) ?? prev);
+            setRows((prev) => prev?.filter((r) => !sameTemplate(r, gone)) ?? prev);
             setNotice(`Plantilla «${gone.name}» (${gone.language}) borrada. Ya no aparece en los filtros de las listas.`);
             void load(true);
           }}
         />
       )}
 
+      {sending && (
+        <SendNowDialog
+          template={sending}
+          options={optionsFor(sending)}
+          onClose={() => setSending(null)}
+          onOpenChat={onOpenChat}
+        />
+      )}
+
       {creating && (
         <NewTemplateDialog
-          line={line}
-          lineLabel={lineLabel}
+          lines={lines}
           onClose={() => setCreating(false)}
           onCreated={() => {
             setCreating(false);
@@ -219,11 +262,14 @@ export function TemplatesTab({ line, lineLabel }: { line?: string; lineLabel?: s
 function DeleteTemplateDialog({
   template,
   line,
+  lineLabel,
   onClose,
   onDeleted,
 }: {
-  template: TemplateRow;
+  template: LineTemplateRow;
   line?: string;
+  /** La cuenta de la que se borra, solo si quien borra tiene más de una. */
+  lineLabel?: string;
   onClose: () => void;
   onDeleted: () => void;
 }) {
@@ -264,7 +310,7 @@ function DeleteTemplateDialog({
         <DialogHeader>
           <DialogTitle>¿Borrar la plantilla?</DialogTitle>
           <DialogDescription>
-            <span className="font-mono">{template.name}</span> ({template.language}) se borra de Meta y deja de
+            <span className="font-mono">{template.name}</span> ({template.language}) se borra de Meta{lineLabel ? ` (cuenta de ${lineLabel})` : ""} y deja de
             aparecer en los filtros de Leads. No se puede deshacer, y Meta no deja crear otra con el mismo nombre
             durante 30 días. Los envíos que ya se hicieron siguen en el historial de cada ficha.
           </DialogDescription>

@@ -12,7 +12,7 @@ import { sendTemplateTo } from "@/components/whatsapp/contact/send-template";
 import { TemplateSendFlow } from "@/components/whatsapp/contact/template-send-flow";
 import { formatPeruPhone } from "@/lib/peru/phone";
 import { canUseWhatsApp } from "@/lib/whatsapp/access";
-import type { TemplateLineInfo } from "@/lib/whatsapp/lines";
+import type { LineChoice } from "@/lib/whatsapp/lines";
 import { withLine } from "@/lib/whatsapp/line-url";
 import { peerKey } from "@/lib/whatsapp/peer";
 import {
@@ -31,11 +31,11 @@ const STATE_LABEL: Record<TemplateState, string> = {
 type Step =
   | { kind: "checking" }
   /** Nunca se le escribió: se ofrece mandar la plantilla de presentación. */
-  | { kind: "confirm"; template: TemplateRow; line?: TemplateLineInfo }
+  | { kind: "confirm"; template: TemplateRow; line?: LineChoice }
   /** La plantilla todavía no se puede mandar. */
   | { kind: "unavailable"; reason: string }
-  | { kind: "sending"; template: TemplateRow; line?: TemplateLineInfo }
-  | { kind: "sent"; line?: TemplateLineInfo }
+  | { kind: "sending"; template: TemplateRow; line?: LineChoice }
+  | { kind: "sent"; line?: LineChoice }
   | { kind: "other-template" }
   | { kind: "error"; message: string };
 
@@ -77,13 +77,12 @@ export function PeruWhatsAppButton({
     }
     setStep({ kind: "checking" });
     try {
-      // La presentación es de la línea principal, aunque la bandeja propia sea otra.
       const linesRes = await fetch("/api/whatsapp/lines?for=templates", { cache: "no-store" });
       const linesData = await linesRes.json().catch(() => ({}));
       if (!linesRes.ok) throw new Error(linesData.error ?? "No se pudieron cargar las líneas");
-      const lines: TemplateLineInfo[] = linesData.lines ?? [];
-      const own = lines[0];
-      const intro = lines.find((l) => l.primary) ?? own;
+      const lines: LineChoice[] = linesData.lines ?? [];
+      // La presentación es de la línea principal, aunque la primera bandeja de quien mira sea otra.
+      const intro = lines.find((l) => l.primary) ?? lines[0];
 
       const readStatus = async (line?: string) => {
         const res = await fetch(withLine(`/api/whatsapp/peers/${peer}/status`, line), { cache: "no-store" });
@@ -92,19 +91,13 @@ export function PeruWhatsAppButton({
         return data as { hasConversation: boolean };
       };
 
-      // Ya hay conversación en la bandeja propia: se sigue ahí.
-      if ((await readStatus(own?.key)).hasConversation) {
-        setStep(null);
-        router.push(`/whatsapp?c=${peer}`);
-        return;
-      }
-      // La hay en la línea de la presentación, cuya bandeja no se ve: no se vuelve a presentar.
-      if (intro && intro.key !== own?.key && (await readStatus(intro.key)).hasConversation) {
-        setStep({
-          kind: "unavailable",
-          reason: `Ya hay una conversación con este número en ${intro.label}: no se vuelve a mandar la presentación.`,
-        });
-        return;
+      // Ya hay conversación en alguna de las líneas: se sigue ahí, no se vuelve a presentar.
+      for (const l of lines.length ? lines : [undefined]) {
+        if ((await readStatus(l?.key)).hasConversation) {
+          setStep(null);
+          router.push(l ? `/whatsapp?c=${peer}&l=${l.key}` : `/whatsapp?c=${peer}`);
+          return;
+        }
       }
 
       const templatesRes = await fetch(withLine("/api/whatsapp/templates?all=1", intro?.key), { cache: "no-store" });
@@ -127,7 +120,7 @@ export function PeruWhatsAppButton({
     }
   }
 
-  async function sendIntro(template: TemplateRow, line?: TemplateLineInfo) {
+  async function sendIntro(template: TemplateRow, line?: LineChoice) {
     setStep({ kind: "sending", template, line });
     const result = await sendTemplateTo(peer, template, [], undefined, line?.key);
     if (result.ok) {
@@ -215,25 +208,22 @@ export function PeruWhatsAppButton({
             {step.kind === "sent" && (
               <>
                 <p className="text-sm">
-                  {step.line?.inbox === false
-                    ? `Plantilla enviada por ${step.line.label}. La respuesta llega a la bandeja de esa línea, que la atiende otra persona.`
-                    : "Plantilla enviada. Cuando responda, la conversación aparece en la bandeja y se puede seguir escribiendo."}
+                  Plantilla enviada{step.line ? ` por ${step.line.label}` : ""}. Cuando responda, la conversación aparece en
+                  la bandeja y se puede seguir escribiendo.
                 </p>
                 <DialogFooter>
                   <Button variant="outline" onClick={close}>
                     Cerrar
                   </Button>
-                  {step.line?.inbox !== false && (
-                    <Button
-                      onClick={() => {
-                        close();
-                        router.push(step.line ? `/whatsapp?c=${peer}&l=${step.line.key}` : `/whatsapp?c=${peer}`);
-                      }}
-                    >
-                      <MessageCircle />
-                      Abrir en el Inbox
-                    </Button>
-                  )}
+                  <Button
+                    onClick={() => {
+                      close();
+                      router.push(step.line ? `/whatsapp?c=${peer}&l=${step.line.key}` : `/whatsapp?c=${peer}`);
+                    }}
+                  >
+                    <MessageCircle />
+                    Abrir en el Inbox
+                  </Button>
                 </DialogFooter>
               </>
             )}

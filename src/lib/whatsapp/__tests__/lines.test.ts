@@ -13,13 +13,11 @@ vi.mock("@/lib/logger", () => {
 });
 
 import {
-  isLineRestricted,
   isPrimaryPhoneNumberId,
   lineOfPhoneNumberId,
   lineWhere,
   linesFor,
   primaryLine,
-  templateLinesFor,
   templatesAccountOf,
 } from "@/lib/whatsapp/lines";
 import { processWhatsAppWebhook } from "@/lib/whatsapp/webhook-processor";
@@ -38,23 +36,21 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("quién ve qué bandeja", () => {
-  it("quien tiene una línea asignada ve solo esa, sea cual sea su rol", () => {
+  it("Nati ve la suya primero (la que se le abre) y también la de Carlos, sea cual sea su rol", () => {
     for (const role of ["OPERATOR", "ADMIN", "SUPERADMIN"]) {
-      expect(keys({ role, email: NATI_EMAIL })).toEqual(["nati"]);
+      expect(keys({ role, email: NATI_EMAIL })).toEqual(["nati", "carlos"]);
     }
-    expect(isLineRestricted({ role: "ADMIN", email: NATI_EMAIL })).toBe(true);
   });
 
   it("la asignación no depende de mayúsculas ni de espacios en el email", () => {
-    expect(keys({ role: "ADMIN", email: "  Natalia@KristallFilm.com " })).toEqual(["nati"]);
+    expect(keys({ role: "ADMIN", email: "  Natalia@KristallFilm.com " })).toEqual(["nati", "carlos"]);
   });
 
   it("SUPERADMIN ve las dos, la principal primero", () => {
     expect(keys({ role: "SUPERADMIN", email: "manuel@wpuruguay.com" })).toEqual(["carlos", "nati"]);
-    expect(isLineRestricted({ role: "SUPERADMIN", email: "manuel@wpuruguay.com" })).toBe(false);
   });
 
-  it("un ADMIN sin línea asignada ve solo la principal", () => {
+  it("un ADMIN sin línea asignada ve solo la principal, no la de Nati", () => {
     expect(keys({ role: "ADMIN", email: "otro@kristallfilm.com" })).toEqual(["carlos"]);
     expect(keys({ role: "ADMIN" })).toEqual(["carlos"]);
   });
@@ -72,29 +68,6 @@ describe("quién ve qué bandeja", () => {
     demo.on = true;
     vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "");
     expect(keys({ role: "SUPERADMIN", email: NATI_EMAIL })).toEqual(["nati"]);
-  });
-});
-
-describe("desde qué líneas se pueden enviar plantillas", () => {
-  const sendKeys = (user: { role?: string; email?: string }) => templateLinesFor(user).map((l) => l.key);
-
-  it("Nati manda por la suya (la de por defecto) y por la de Carlos, sin ver esa bandeja", () => {
-    expect(sendKeys({ role: "ADMIN", email: NATI_EMAIL })).toEqual(["nati", "carlos"]);
-    expect(keys({ role: "ADMIN", email: NATI_EMAIL })).toEqual(["nati"]);
-  });
-
-  it("para el resto son las mismas líneas que ve: un ADMIN no gana la de Nati", () => {
-    expect(sendKeys({ role: "SUPERADMIN", email: "manuel@wpuruguay.com" })).toEqual(["carlos", "nati"]);
-    expect(sendKeys({ role: "ADMIN", email: "otro@kristallfilm.com" })).toEqual(["carlos"]);
-  });
-
-  it("en la demostración, o sin la Cloud API configurada, no se suma ninguna", () => {
-    demo.on = true;
-    expect(sendKeys({ role: "ADMIN", email: NATI_EMAIL })).toEqual(["nati"]);
-
-    demo.on = false;
-    vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "");
-    expect(sendKeys({ role: "ADMIN", email: NATI_EMAIL })).toEqual(["nati"]);
   });
 });
 

@@ -29,6 +29,9 @@ export type TemplateRow = {
   systemUse?: string;
 };
 
+/** Una plantilla de la lista que junta las de todas las líneas: dice de cuál es. */
+export type LineTemplateRow = TemplateRow & { lineKey: string };
+
 /** Un botón de una plantilla que ya existe en Meta, para mostrarlo. */
 export type TemplateButtonView = { type: string; text: string; url?: string; phone?: string };
 

@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { AlertTriangle, CheckCircle2, Loader2, Plus, Send, Sparkles, Trash2 } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import type { LineChoice } from "@/lib/whatsapp/lines";
 import { withLine } from "@/lib/whatsapp/line-url";
 import { fillTemplate } from "@/lib/whatsapp/message-view";
 import type { ReviewPart, ReviewVerdict, TemplateReview } from "@/lib/whatsapp/template-review";
@@ -24,6 +25,7 @@ import {
   type TemplateButton,
   type TemplateButtonType,
 } from "@/lib/whatsapp/template-rules";
+import { SendLinePicker } from "../send-lines";
 import { TemplateButtonsPreview } from "./template-buttons";
 
 const CATEGORIES: { value: NewTemplateInput["category"]; label: string; hint: string }[] = [
@@ -99,17 +101,18 @@ const emptyButton = (type: TemplateButtonType): TemplateButton =>
  * igual.
  */
 export function NewTemplateDialog({
-  line,
-  lineLabel,
+  lines,
   onClose,
   onCreated,
 }: {
-  /** En la cuenta de qué línea se crea; sin ella, la de por defecto de quien la crea. */
-  line?: string;
-  lineLabel?: string;
+  /** Las líneas en cuya cuenta se puede crear (si es una sola, no se pregunta). */
+  lines: LineChoice[];
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const [lineKey, setLineKey] = useState(lines[0]?.key);
+  const line = lines.find((l) => l.key === lineKey) ?? lines[0];
+  const lineLabel = lines.length > 1 ? line?.label : undefined;
   const [name, setName] = useState("");
   const [language, setLanguage] = useState("es_AR");
   const [category, setCategory] = useState<NewTemplateInput["category"]>("UTILITY");
@@ -208,7 +211,7 @@ export function NewTemplateDialog({
     setSubmitting(true);
     setServerError(null);
     try {
-      const res = await fetch(withLine("/api/whatsapp/templates", line), {
+      const res = await fetch(withLine("/api/whatsapp/templates", line?.key), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: sig,
@@ -240,6 +243,8 @@ export function NewTemplateDialog({
             recién ahí se puede usar. Una vez creada, el texto no se puede editar: hay que crear otra.
           </DialogDescription>
         </DialogHeader>
+
+        {line && <SendLinePicker lines={lines} value={line.key} onChange={setLineKey} title="Crear en la cuenta de" />}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1 sm:col-span-2">
