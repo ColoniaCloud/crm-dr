@@ -175,9 +175,40 @@ function rowHeight(rows: number): number {
   return Math.min(9, Math.max(4.8, free / Math.max(rows, 1)));
 }
 
-function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["currency"]) {
-  const h = rowHeight(rows.length);
-  const fontSize = h >= 7.5 ? 10.5 : h >= 6.4 ? 9.5 : h >= 5.4 ? 8.5 : 7.5;
+type TableSize = { h: number; fontSize: number };
+
+const fontFor = (h: number) => (h >= 7.5 ? 10.5 : h >= 6.4 ? 9.5 : h >= 5.4 ? 8.5 : 7.5);
+
+/**
+ * Los tamaños a probar, del más cómodo al más apretado. El primero es el que
+ * corresponde a la cantidad de filas; si con ese la sección se pasa a otra hoja
+ * (hay muchos productos o nombres largos que se parten), se prueba con el
+ * siguiente, hasta que entre en una.
+ */
+function sizesToTry(rows: number): TableSize[] {
+  const h = rowHeight(rows);
+  return [
+    { h, fontSize: fontFor(h) },
+    { h: 4.6, fontSize: 7.5 },
+    { h: 4.2, fontSize: 7 },
+    { h: 3.9, fontSize: 6.5 },
+    { h: 3.6, fontSize: 6 },
+  ].filter((size, i, all) => i === 0 || size.h < all[i - 1].h);
+}
+
+/** Dibuja la tabla en el tamaño más cómodo con el que la sección entra en una sola hoja. */
+function drawFittedTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["currency"]) {
+  const sizes = sizesToTry(rows.length);
+  const fitting = sizes.find((size) => {
+    const trial = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+    registerFonts(trial);
+    drawTable(trial, rows, currency, size);
+    return trial.getNumberOfPages() === 1;
+  });
+  drawTable(doc, rows, currency, fitting ?? sizes[sizes.length - 1]);
+}
+
+function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["currency"], { h, fontSize }: TableSize) {
   const PAD = 2.5;
   const LIST_COL = 8;
   const PROMO_COL = 9;
@@ -282,7 +313,7 @@ export function buildPriceListPdf(list: PriceList, now = new Date()): Buffer {
       doc.setTextColor(...MUTED);
       doc.text(`Todavía no hay productos de ${section.toLowerCase()} publicados en la web.`, M, TABLE_TOP + 8);
     } else {
-      drawTable(doc, rows, list.currency);
+      drawFittedTable(doc, rows, list.currency);
     }
     while (pageSections.length < doc.getNumberOfPages()) pageSections.push(section);
   });
