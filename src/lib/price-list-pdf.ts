@@ -172,12 +172,12 @@ function drawFooter(doc: jsPDF, note: string, page: number, pages: number) {
 function rowHeight(rows: number): number {
   // 1 mm de holgura: justo al límite, el redondeo manda la última fila a otra hoja.
   const free = TABLE_BOTTOM - TABLE_TOP - HEAD_H - 1;
-  return Math.min(9, Math.max(5.4, free / Math.max(rows, 1)));
+  return Math.min(9, Math.max(4.8, free / Math.max(rows, 1)));
 }
 
 function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["currency"]) {
   const h = rowHeight(rows.length);
-  const fontSize = h >= 7.5 ? 10.5 : h >= 6.4 ? 9.5 : 8.5;
+  const fontSize = h >= 7.5 ? 10.5 : h >= 6.4 ? 9.5 : h >= 5.4 ? 8.5 : 7.5;
   const PAD = 2.5;
   const LIST_COL = 8;
   const PROMO_COL = 9;
@@ -214,18 +214,20 @@ function drawTable(doc: jsPDF, rows: PriceListRow[], currency: PriceList["curren
     headStyles: { fillColor: BLACK, textColor: 255, fontStyle: "bold", fontSize: 8, minCellHeight: HEAD_H, lineColor: BLACK },
     columnStyles: {
       0: { cellWidth: "auto", fontStyle: "bold", fillColor: TINT },
-      1: { cellWidth: 28 },
-      // VLT / UVR / IRR: «100%» tiene que entrar en un renglón.
-      2: { cellWidth: 14, halign: "right" },
-      3: { cellWidth: 14, halign: "right" },
-      4: { cellWidth: 14, halign: "right" },
-      5: { cellWidth: 18, halign: "right" },
-      6: { cellWidth: 14, halign: "right" },
-      7: { cellWidth: 14, halign: "right" },
-      8: { cellWidth: 28, halign: "right" },
-      9: { cellWidth: 32, halign: "right" },
-      10: { cellWidth: 28, halign: "right" },
-      11: { cellWidth: 19, halign: "right" },
+      // Todas las columnas, salvo el nombre, miden lo que mide su contenido (`wrap`):
+      // el nombre se queda con el resto del ancho y así no se parte en dos renglones,
+      // que es lo que hacía que una sección larga se pasara a una segunda hoja.
+      1: { cellWidth: "wrap" },
+      2: { cellWidth: "wrap", halign: "right" },
+      3: { cellWidth: "wrap", halign: "right" },
+      4: { cellWidth: "wrap", halign: "right" },
+      5: { cellWidth: "wrap", halign: "right" },
+      6: { cellWidth: "wrap", halign: "right" },
+      7: { cellWidth: "wrap", halign: "right" },
+      8: { cellWidth: "wrap", halign: "right" },
+      9: { cellWidth: "wrap", halign: "right" },
+      10: { cellWidth: "wrap", halign: "right" },
+      11: { cellWidth: "wrap", halign: "right" },
     },
     rowPageBreak: "avoid",
     didParseCell: (data) => {
