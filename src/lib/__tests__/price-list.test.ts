@@ -76,12 +76,39 @@ describe("lista de precios", () => {
     ).automotive;
     expect(rows.map((r) => [r.name, r.type])).toEqual([
       ["z", "Espejado"],
-      ["b", "Dyed"],
+      ["b", "Dyed + Sputtering"],
       ["e", "Dyed"],
       ["c", "Nanocarbon"],
       ["d", "Nanoceramic"],
       ["a", "Nanoceramic Seguridad"],
       ["ppf", "TPU Self-healing"],
+    ]);
+  });
+
+  it("Automotriz va por línea: Klass, Kron, Kryon, Kore, Karbon, Keramx, Krypton y el PPF al final de todo", () => {
+    const named = (name: string, webLine: string, extra: Partial<PriceListProduct> = {}) => ({
+      ...base, name, webLine, ...extra,
+    });
+    const rows = buildPriceList(
+      [
+        named("PPF Armor", "Armor", { category: "PPF", technology: "TPU Self-healing" }),
+        named("Krypton 70", "Krypton", { technology: "Seguridad" }),
+        named("Kypton 50", "Kypton", { technology: "Seguridad" }),
+        named("Keramx 35", "Keramx"),
+        named("Karbon 05", "Karbon"),
+        named("Kore 15", "Kore", { technology: "Dyed + Sputtering" }),
+        named("Kore 05", "Kore", { technology: "Dyed + Sputtering" }),
+        named("Kryon 15", "Kryon"),
+        named("Kron 20", "Kron"),
+        named("Klass 35", "Klass"),
+        named("Zeta 10", "Zeta"),
+      ],
+      "USD",
+      null,
+    ).automotive;
+    expect(rows.map((r) => r.name)).toEqual([
+      "Klass 35", "Kron 20", "Kryon 15", "Kore 05", "Kore 15", "Karbon 05", "Keramx 35",
+      "Krypton 70", "Kypton 50", "Zeta 10", "PPF Armor",
     ]);
   });
 

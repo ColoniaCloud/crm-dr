@@ -119,7 +119,11 @@ export function filmType(p: {
   if (krypton || (security && FILM_TYPES[index]?.label === "Nanoceramic")) {
     return { type: "Nanoceramic Seguridad", rank: SECURITY_RANK };
   }
-  if (index >= 0) return { type: FILM_TYPES[index].label, rank: typeRank(index) };
+  if (index >= 0) {
+    // «Dyed + Sputtering» es otra película que la teñida común: se muestra con su nombre completo.
+    const sputtering = FILM_TYPES[index].label === "Dyed" && sources.some((s) => squash(s ?? "").includes("sputter"));
+    return { type: sputtering ? "Dyed + Sputtering" : FILM_TYPES[index].label, rank: typeRank(index) };
+  }
 
   // En la hoja de Arquitectura el prefijo «Arquitectura» sobra.
   const own = p.technology?.replace(/^arquitectura\s+/i, "").trim();
@@ -127,6 +131,22 @@ export function filmType(p: {
 }
 
 const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+
+/** El orden de las líneas en la hoja de Automotriz; el PPF va siempre al final de todo. */
+const AUTOMOTIVE_LINES = ["klass", "kron", "kryon", "kore", "karbon", "keramx", "krypton"];
+
+/** «Kryon» → "kryon". La línea Krypton se escribe también «Kypton»: las dos son la misma. */
+function lineKey(p: { webLine?: string | null }): string {
+  const key = (p.webLine ?? "").normalize("NFD").replace(/[^a-z]/gi, "").toLowerCase();
+  return KRYPTON.test(key) ? "krypton" : key;
+}
+
+/** Lugar de la línea en Automotriz: las conocidas en su orden, las demás después y el PPF cierra. */
+function automotiveLineRank(p: { category?: string; webLine?: string | null }): number {
+  if (p.category === "PPF") return AUTOMOTIVE_LINES.length + 1;
+  const index = AUTOMOTIVE_LINES.indexOf(lineKey(p));
+  return index >= 0 ? index : AUTOMOTIVE_LINES.length;
+}
 
 /** Lo que se paga por el rollo: el promocional si lo hay y, si no, el de lista. Sin precio, al final. */
 const price = (r: PriceListRow) => r.promo ?? r.list ?? Infinity;
@@ -175,7 +195,17 @@ export function buildPriceList(
   return {
     currency,
     rate: currency === "ARS" ? rate : null,
-    automotive: published.filter((x) => x.product.category !== "ARCHITECTURAL").map(toRow),
+    automotive: published
+      .filter((x) => x.product.category !== "ARCHITECTURAL")
+      .sort(
+        (a, b) =>
+          automotiveLineRank(a.product) - automotiveLineRank(b.product) ||
+          // Las líneas que no están en la lista van juntas, por orden alfabético.
+          collator.compare(lineKey(a.product), lineKey(b.product)) ||
+          a.rank - b.rank ||
+          collator.compare(a.name, b.name),
+      )
+      .map(toRow),
     architectural: published
       .filter((x) => x.product.category === "ARCHITECTURAL")
       .map(toRow)
