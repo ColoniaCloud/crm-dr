@@ -29,7 +29,9 @@ import { isKristallBrand, webPublishBlocker } from "@/lib/web-publish";
  */
 
 export const WEB_TIERS = ["standard", "premium"] as const;
-export const THICKNESS_UNITS = ["ply", "mil"] as const;
+/** Cómo se mide el espesor: capas (ply), milésimas de pulgada (mil) o micrones (milésimas de milímetro). */
+export const THICKNESS_UNITS = ["ply", "mil", "micrones"] as const;
+export type ThicknessUnit = (typeof THICKNESS_UNITS)[number];
 
 /** Todo lo que la web necesita saber de un producto. Es el contrato con kristall-web. */
 export interface WebCatalogItem {
@@ -43,7 +45,7 @@ export interface WebCatalogItem {
   uvr: number | null;
   ir: number | null;
   garantiaAnios: number | null;
-  espesor: { valor: number; unidad: "ply" | "mil" } | null;
+  espesor: { valor: number; unidad: ThicknessUnit } | null;
   /**
    * Precio final en dólares, con IVA. Null = sin precio publicado. `ars` es para
    * versiones de la web anteriores a diciembre 2026; la actual hace la cuenta con
@@ -79,7 +81,7 @@ function rollSize(p: { width: Prisma.Decimal | null; length: Prisma.Decimal | nu
 
 function toItem(p: Product, rate: number | null): WebCatalogItem {
   const precio = webPrices(p);
-  const unit = p.thicknessUnit === "ply" || p.thicknessUnit === "mil" ? p.thicknessUnit : null;
+  const unit = THICKNESS_UNITS.find((u) => u === p.thicknessUnit) ?? null;
   return {
     codigo: p.sku!.trim(),
     nombre: p.name,

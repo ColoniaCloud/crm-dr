@@ -693,7 +693,7 @@ model Product {
   uvr               Int?
   ir                Int?
   thicknessValue    Decimal? @db.Decimal(6, 2)
-  /// "ply" | "mil"
+  /// "ply" | "mil" | "micrones"
   thicknessUnit     String?  @db.VarChar(10)
   warrantyYears     Int?
 

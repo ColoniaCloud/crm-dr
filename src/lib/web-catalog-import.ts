@@ -1,6 +1,7 @@
 import type { Prisma, ProductCategory } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import planilla from "@/data/catalogo-planilla.json";
+import { THICKNESS_UNITS } from "@/lib/web-catalog";
 
 /**
  * Carga única de la ficha técnica desde la planilla «Catalogo kristall».
@@ -69,7 +70,7 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 
 /** Los campos de la web, tal como salen de la planilla. */
 function webFields(p: PlanillaProduct) {
-  const unidad = p.espesor?.unidad === "ply" || p.espesor?.unidad === "mil" ? p.espesor.unidad : null;
+  const unidad = THICKNESS_UNITS.find((u) => u === p.espesor?.unidad) ?? null;
   return {
     webLine: p.linea.trim(),
     webTier: p.categoria === "premium" ? "premium" : "standard",

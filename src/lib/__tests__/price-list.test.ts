@@ -166,6 +166,8 @@ describe("lista de precios", () => {
     const zero = rows.find((row) => row.name === "cero")!;
 
     expect(mil.thickness).toBe("1,5mil");
+    const micrones = buildPriceList([{ ...base, name: "micrones", thicknessValue: "25", thicknessUnit: "micrones" }], "USD", null).automotive[0];
+    expect(micrones.thickness).toBe("25µm");
     expect(missing).toMatchObject({ vlt: null, uvr: null, ir: null, thickness: null, warrantyYears: null });
     expect(zero).toMatchObject({ vlt: 0, uvr: 0, ir: 0, warrantyYears: 0 });
     expect(buildPriceList([base], "USD", null).automotive[0].thickness).toBe("2Ply");

@@ -935,6 +935,7 @@ function WebCatalogSection<F extends WebForm>({
             <SelectContent>
               <SelectItem value="ply">ply</SelectItem>
               <SelectItem value="mil">mil</SelectItem>
+              <SelectItem value="micrones">micrones</SelectItem>
             </SelectContent>
           </Select>
         </div>

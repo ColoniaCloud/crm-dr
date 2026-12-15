@@ -155,7 +155,8 @@ function thickness(value: unknown, unit: string | null): string | null {
   const amount = positive(value as number | string | null);
   if (amount === null) return null;
   const formatted = amount.toLocaleString("es-AR", { maximumFractionDigits: 2 });
-  const label = unit === "ply" ? "Ply" : unit === "mil" ? "mil" : unit;
+  // Los micrones llevan su símbolo (25µm): «25micrones» no entra en la columna.
+  const label = unit === "ply" ? "Ply" : unit === "micrones" ? "µm" : unit;
   return `${formatted}${label ?? ""}`;
 }
 
