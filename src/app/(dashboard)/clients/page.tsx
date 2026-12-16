@@ -12,6 +12,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -34,6 +35,10 @@ import { SoporteModal } from "@/components/soporte-modal";
 import { useCurrency } from "@/contexts/currency-context";
 import { SECTOR_COLORS } from "@/lib/design-tokens";
 import { ClientCreateDialog } from "@/components/clients/client-create-dialog";
+import { useBulkSelection } from "@/hooks/use-bulk-selection";
+import { BulkTemplateDialog, type BulkTarget } from "@/components/whatsapp/contact/bulk-template-dialog";
+import { BulkSelectionBar } from "@/components/whatsapp/contact/bulk-selection-bar";
+import { canUseWhatsApp } from "@/lib/whatsapp/access";
 
 // ── WhatsApp SVG ──────────────────────────────────────────────────────────────
 function WhatsAppIcon({ size = 16 }: { size?: number }) {
@@ -136,6 +141,12 @@ export default function ClientsPage() {
   const [editingTagColor, setEditingTagColor] = useState("");
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
 
+  // Envío masivo de plantillas de WhatsApp
+  const canBulk = canUseWhatsApp(session?.user?.role);
+  const { selected, toggle, toggleAll, clear: clearSelection, remove: removeSelected, isAllSelected, isAnySelected } =
+    useBulkSelection<Client>();
+  const [bulkTargets, setBulkTargets] = useState<BulkTarget[] | null>(null);
+
   const activeFilterCount = [
     filterSector !== null,
     filterHasAddress,
@@ -233,6 +244,13 @@ export default function ClientsPage() {
   // Ahora todos los filtros y el ordenamiento se aplican en el backend
   const visibleClients = clients;
   const clientsWithEmail = clients.filter((c) => !!c.email);
+  // Solo se puede tildar (y mandarle plantilla) a quien tiene WhatsApp cargado.
+  const selectableForBulk = canBulk ? visibleClients.filter((c) => !!c.whatsapp) : [];
+
+  /** Tras el envío masivo, lo alcanzado sale de la selección (acá no hay "contactado" que marcar: es un cliente, no un lead). */
+  function handleBulkFinished(reachedIds: string[]) {
+    removeSelected(reachedIds);
+  }
 
   function clearFilters() {
     setSearchInput("");
@@ -984,6 +1002,21 @@ export default function ClientsPage() {
             </Alert>
           ) : (
             <>
+            {/* ── Envío masivo de WhatsApp ── */}
+            <BulkSelectionBar
+              count={selected.size}
+              onClear={clearSelection}
+              onSend={() =>
+                setBulkTargets(
+                  [...selected.values()].map((c) => ({
+                    id: c.id,
+                    name: c.company || `${c.firstName} ${c.lastName}`.trim(),
+                    number: c.whatsapp ?? "",
+                  }))
+                )
+              }
+            />
+
             {/* ── Vista móvil ── */}
             <div className="md:hidden space-y-2">
               {visibleClients.length === 0 && (
@@ -993,6 +1026,14 @@ export default function ClientsPage() {
                 const waNum = client.whatsapp ? normalizeWhatsApp(client.whatsapp) : null;
                 return (
                   <div key={client.id} className="flex items-start gap-3 rounded-lg border px-3 py-2.5">
+                    {canBulk && client.whatsapp && (
+                      <Checkbox
+                        className="mt-1"
+                        checked={selected.has(client.id)}
+                        onClick={(e) => toggle(client, e.shiftKey, selectableForBulk)}
+                        aria-label={`Elegir a ${client.company || "cliente"} para el envío masivo`}
+                      />
+                    )}
                     <div className="flex-1 min-w-0 space-y-1">
                       <p className="font-medium text-sm truncate">
                         <span className="font-mono text-[10px] text-muted-foreground mr-1.5">C-{String(client.leadNumber).padStart(4, "0")}</span>
@@ -1049,6 +1090,17 @@ export default function ClientsPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
+                    <TableHead className="w-9 p-1">
+                      {canBulk && (
+                        <Checkbox
+                          checked={isAllSelected(selectableForBulk) ? true : isAnySelected(selectableForBulk) ? "indeterminate" : false}
+                          onCheckedChange={() => toggleAll(selectableForBulk)}
+                          disabled={selectableForBulk.length === 0}
+                          aria-label="Elegir todos los de la lista que tienen WhatsApp"
+                          title="Elegir todos los de la lista que tienen WhatsApp"
+                        />
+                      )}
+                    </TableHead>
                     <TableHead className="w-9 p-1"></TableHead>
                     <TableHead className="w-[80px]">ID</TableHead>
                     <TableHead>Empresa</TableHead>
@@ -1070,7 +1122,16 @@ export default function ClientsPage() {
                   {visibleClients.map((client) => {
                     const waNum = client.whatsapp ? normalizeWhatsApp(client.whatsapp) : null;
                     return (
-                      <TableRow key={client.id}>
+                      <TableRow key={client.id} data-state={selected.has(client.id) ? "selected" : undefined}>
+                        <TableCell className="p-1 w-9">
+                          {canBulk && client.whatsapp && (
+                            <Checkbox
+                              checked={selected.has(client.id)}
+                              onClick={(e) => toggle(client, e.shiftKey, selectableForBulk)}
+                              aria-label={`Elegir a ${client.company || `${client.firstName} ${client.lastName}`} para el envío masivo`}
+                            />
+                          )}
+                        </TableCell>
                         <TableCell className="p-1 w-9">
                           <Link href={`/clients/${client.id}`}>
                             <Button size="icon" className="h-8 w-8 bg-secondary text-secondary-foreground shadow-md hover:bg-secondary/80 active:shadow-none active:translate-y-px transition-all border border-border" aria-label="Ver cliente">
@@ -1224,7 +1285,7 @@ export default function ClientsPage() {
                   })}
                   {visibleClients.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={15} className="text-center text-muted-foreground py-8">
+                      <TableCell colSpan={16} className="text-center text-muted-foreground py-8">
                         No se encontraron clientes
                       </TableCell>
                     </TableRow>
@@ -1289,6 +1350,14 @@ export default function ClientsPage() {
           )}
         </CardContent>
       </Card>
+
+      {bulkTargets && (
+        <BulkTemplateDialog
+          targets={bulkTargets}
+          onFinished={handleBulkFinished}
+          onClose={() => setBulkTargets(null)}
+        />
+      )}
     </div>
   );
 }
