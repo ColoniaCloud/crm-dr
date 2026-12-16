@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { CalendarDays, ChevronRight, Mail, Phone } from "@/components/icons";
+import { Checkbox } from "@/components/ui/checkbox";
 import { WhatsAppTrigger } from "@/components/whatsapp/contact/whatsapp-contact";
 import type { WaCountry } from "@/lib/whatsapp/phone";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,7 @@ export function ContactMobileCard({
   whatsapp,
   onEmail,
   visitHref,
+  selection,
 }: {
   /** La ficha. Si la lista no tiene ficha (Instaladores), `onOpen` en su lugar. */
   href?: string;
@@ -43,6 +45,8 @@ export function ContactMobileCard({
   onEmail?: (() => void) | null;
   /** La ficha con el diálogo de visita ya abierto. */
   visitHref?: string;
+  /** El tilde del envío masivo de WhatsApp (Leads, Clientes). Sin esto, no aparece. */
+  selection?: { checked: boolean; onToggle: (e: React.MouseEvent) => void; label: string };
 }) {
   return (
     <div className="relative rounded-lg border bg-card transition-colors active:bg-muted/60">
@@ -53,6 +57,9 @@ export function ContactMobileCard({
       ) : null}
 
       <div className="pointer-events-none relative z-10 flex items-start gap-2 px-3 pt-2.5 pb-2">
+        {selection && (
+          <Checkbox checked={selection.checked} onClick={selection.onToggle} aria-label={selection.label} className="mt-1" />
+        )}
         <div className="min-w-0 flex-1 space-y-1">
           <p className="truncate text-sm font-medium">
             <span className="mr-1.5 font-mono text-xs text-muted-foreground">{code}</span>
