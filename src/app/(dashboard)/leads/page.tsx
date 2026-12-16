@@ -15,6 +15,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -47,6 +48,10 @@ import {
   ActiveFilterChips, FilterSection, FilterSheet, OptionList, Segmented, SwitchRow,
   useDebouncedValue, type ActiveFilterChip,
 } from "@/components/filters/list-filters";
+import { useBulkSelection } from "@/hooks/use-bulk-selection";
+import { BulkTemplateDialog, type BulkTarget } from "@/components/whatsapp/contact/bulk-template-dialog";
+import { BulkSelectionBar } from "@/components/whatsapp/contact/bulk-selection-bar";
+import { canUseWhatsApp } from "@/lib/whatsapp/access";
 
 // ── WhatsApp SVG ──────────────────────────────────────────────────────────────
 function WhatsAppIcon({ size = 16 }: { size?: number }) {
@@ -212,6 +217,12 @@ export default function LeadsPage() {
   const [editingTagId, setEditingTagId] = useState<string | null>(null);
   const [editingTagColor, setEditingTagColor] = useState("");
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
+
+  // Envío masivo de plantillas de WhatsApp
+  const canBulk = canUseWhatsApp(session?.user?.role);
+  const { selected, toggle, toggleAll, clear: clearSelection, remove: removeSelected, isAllSelected, isAnySelected } =
+    useBulkSelection<Lead>();
+  const [bulkTargets, setBulkTargets] = useState<BulkTarget[] | null>(null);
 
   const activeFilterCount = [
     filterContacted !== null,
@@ -392,6 +403,30 @@ export default function LeadsPage() {
   // Ahora todos los filtros y el ordenamiento se aplican en el backend
   const visibleLeads = leads;
   const leadsWithEmail = leads.filter((l) => !!l.email);
+  // Solo se puede tildar (y mandarle plantilla) a quien tiene WhatsApp cargado.
+  const selectableForBulk = canBulk ? visibleLeads.filter((l) => !!l.whatsapp) : [];
+
+  /** Tras el envío masivo, lo que salió (o ya tenía conversación) pasa a "contactado" y sale de la selección. */
+  async function handleBulkFinished(reachedIds: string[]) {
+    if (reachedIds.length === 0) return;
+    const done = new Set(reachedIds);
+    removeSelected(reachedIds);
+    setLeads((prev) => prev.map((l) => (done.has(l.id) ? { ...l, contacted: true } : l)));
+    try {
+      await Promise.all(
+        reachedIds.map((id) =>
+          fetch(`/api/leads/${id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ contacted: true }),
+          })
+        )
+      );
+    } catch {
+      // Los mensajes ya salieron; que no se pueda marcar la ficha no es motivo para alarmar.
+      setError("Las plantillas salieron, pero no se pudieron marcar todos los leads como contactados.");
+    }
+  }
 
   function clearFilters() {
     setSearchInput("");
@@ -1227,6 +1262,22 @@ export default function LeadsPage() {
               </div>
               <ActiveFilterChips chips={filterChips} onClearAll={clearFilters} className="mb-3" />
 
+              {/* ── Envío masivo de WhatsApp ── */}
+              <BulkSelectionBar
+                count={selected.size}
+                onClear={clearSelection}
+                onSend={() =>
+                  setBulkTargets(
+                    [...selected.values()].map((l) => ({
+                      id: l.id,
+                      name: l.company || `${l.firstName} ${l.lastName}`.trim(),
+                      number: l.whatsapp ?? "",
+                      contacted: l.contacted,
+                    }))
+                  )
+                }
+              />
+
               {/* ── Vista móvil ── */}
               <div className="md:hidden space-y-2">
                 {visibleLeads.length === 0 && (
@@ -1250,6 +1301,11 @@ export default function LeadsPage() {
                       whatsapp={waNum ? { number: waRaw!, name: displayName, contactId: lead.id } : null}
                       onEmail={lead.email ? () => { setEmailLead(lead); setEmailForm({ subject: "", body: "" }); setEmailResult(null); } : null}
                       visitHref={`/leads/${lead.id}?accion=visita`}
+                      selection={
+                        canBulk && lead.whatsapp
+                          ? { checked: selected.has(lead.id), onToggle: (e) => toggle(lead, e.shiftKey, selectableForBulk), label: `Elegir a ${displayName} para el envío masivo` }
+                          : undefined
+                      }
                     >
                         <div className="flex flex-wrap items-center gap-1">
                           {lead.sector && (
@@ -1286,6 +1342,17 @@ export default function LeadsPage() {
                   <Table>
                     <TableHeader>
                       <TableRow>
+                        <TableHead className="w-9 p-1">
+                          {canBulk && (
+                            <Checkbox
+                              checked={isAllSelected(selectableForBulk) ? true : isAnySelected(selectableForBulk) ? "indeterminate" : false}
+                              onCheckedChange={() => toggleAll(selectableForBulk)}
+                              disabled={selectableForBulk.length === 0}
+                              aria-label="Elegir todos los de la lista que tienen WhatsApp"
+                              title="Elegir todos los de la lista que tienen WhatsApp"
+                            />
+                          )}
+                        </TableHead>
                         <TableHead className="w-9 p-1"></TableHead>
                         <TableHead className="w-9 p-1"></TableHead>
                         <TableHead className="w-20">ID</TableHead>
@@ -1304,7 +1371,16 @@ export default function LeadsPage() {
                     <TableBody>
                       {visibleLeads.map((lead) => {
                         return (
-                          <TableRow key={lead.id}>
+                          <TableRow key={lead.id} data-state={selected.has(lead.id) ? "selected" : undefined}>
+                            <TableCell className="p-1 w-9">
+                              {canBulk && lead.whatsapp && (
+                                <Checkbox
+                                  checked={selected.has(lead.id)}
+                                  onClick={(e) => toggle(lead, e.shiftKey, selectableForBulk)}
+                                  aria-label={`Elegir a ${lead.company || `${lead.firstName} ${lead.lastName}`} para el envío masivo`}
+                                />
+                              )}
+                            </TableCell>
                             <TableCell className="p-1 w-9">
                               <Link href={`/leads/${lead.id}`}>
                                 <Button size="icon" className="h-8 w-8 bg-secondary text-secondary-foreground shadow-md hover:bg-secondary/80 active:shadow-none active:translate-y-px transition-all border border-border" aria-label="Ver lead">
@@ -1445,7 +1521,7 @@ export default function LeadsPage() {
                       })}
                       {visibleLeads.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={13} className="text-center text-muted-foreground py-8">
+                          <TableCell colSpan={14} className="text-center text-muted-foreground py-8">
                             {activeFilterCount > 0 ? "Ningún lead coincide con los filtros activos." : "No se encontraron leads."}
                           </TableCell>
                         </TableRow>
@@ -1631,6 +1707,14 @@ export default function LeadsPage() {
           </FilterSection>
         )}
       </FilterSheet>
+
+      {bulkTargets && (
+        <BulkTemplateDialog
+          targets={bulkTargets}
+          onFinished={(reached) => void handleBulkFinished(reached)}
+          onClose={() => setBulkTargets(null)}
+        />
+      )}
 
     </div>
   );
