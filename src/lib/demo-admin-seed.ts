@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { listUsdFromLegacyArs } from "@/lib/usd-price-migration";
 import bcrypt from "bcryptjs";
 import { addDays, addMonths, subDays, subMonths } from "date-fns";
 import { prisma } from "@/lib/prisma";
@@ -98,7 +99,7 @@ async function crearProductos() {
       sku: "TPUKX", name: "PPF KRISTALL", category: "PPF" as const, subcategory: "GLOSS",
       shade: null, description: "Film de poliuretano termoplástico 7.5mil. Transparente. Self-healing por calor.",
       price: 210_000, cost: 140_000, width: 1.52, length: 15, stock: 15, minStock: 5,
-      rollMeses: 36, instalacionMeses: 180, abrevCodigo: "PPF",
+      rollMeses: 36, instalacionMeses: 120, abrevCodigo: "PPF",
     },
   ];
 
@@ -110,7 +111,7 @@ async function crearProductos() {
       update: {},
       create: {
         name: d.name, sku: d.sku, category: d.category, subcategory: d.subcategory, shade: d.shade,
-        brand: "KRISTALL", description: d.description, price: d.price, cost: d.cost,
+        brand: "KRISTALL", description: d.description, listPriceUsd: listUsdFromLegacyArs(d.price, 1650), cost: d.cost,
         stock: d.stock, minStock: d.minStock, width: d.width, length: d.length, active: true,
       },
     });

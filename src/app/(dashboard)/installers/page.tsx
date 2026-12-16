@@ -27,6 +27,9 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { AR_PROVINCES, UY_DEPARTMENTS } from "@/lib/argentina-geo";
+import { WhatsAppContactDialog } from "@/components/whatsapp/contact/whatsapp-contact";
+import { contactWhatsappRaw, countryFromName } from "@/lib/whatsapp/phone";
+import { ContactMobileCard } from "@/components/contacts/contact-mobile-card";
 
 function WhatsAppIcon({ size = 16 }: { size?: number }) {
   return (
@@ -75,15 +78,6 @@ const emptyForm = {
   installerDepartment: "",
 };
 
-function normalizeWhatsApp(raw: string): string {
-  const d = raw.replace(/\D/g, "");
-  if (!d) return "";
-  if (d.startsWith("598") || d.startsWith("54")) return d;
-  if (d.startsWith("0")) return "54" + d.slice(1);
-  if (d.length <= 10) return "54" + d;
-  return d;
-}
-
 export default function InstallersPage() {
   const { data: session } = useSession();
   const userRole = session?.user?.role || "OPERATOR";
@@ -118,6 +112,8 @@ export default function InstallersPage() {
 
   // Email dialog
   const [emailInstaller, setEmailInstaller] = useState<Installer | null>(null);
+  // El menú se cierra al elegir una opción, así que el modal de WhatsApp vive acá y no dentro del menú.
+  const [waInstaller, setWaInstaller] = useState<Installer | null>(null);
   const [emailForm, setEmailForm] = useState({ subject: "", body: "" });
   const [emailSending, setEmailSending] = useState(false);
   const [emailResult, setEmailResult] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -605,6 +601,16 @@ export default function InstallersPage() {
       </Dialog>
 
       {/* ── Email Dialog ── */}
+      {waInstaller && contactWhatsappRaw(waInstaller) && (
+        <WhatsAppContactDialog
+          contactId={waInstaller.id}
+          number={contactWhatsappRaw(waInstaller)!}
+          country={countryFromName(waInstaller.installerCountry)}
+          name={`${waInstaller.firstName} ${waInstaller.lastName}`.trim()}
+          onClose={() => setWaInstaller(null)}
+        />
+      )}
+
       <Dialog open={!!emailInstaller} onOpenChange={(open) => { if (!open) { setEmailInstaller(null); setEmailForm({ subject: "", body: "" }); setEmailResult(null); } }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -704,8 +710,52 @@ export default function InstallersPage() {
         <span className="ml-auto text-sm text-muted-foreground">{total} instalador{total !== 1 ? "es" : ""}</span>
       </div>
 
+      {/* ── Vista móvil ── */}
+      <div className="space-y-2 md:hidden">
+        {loading ? (
+          Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-lg" />)
+        ) : installers.length === 0 ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">No hay instaladores registrados.</p>
+        ) : installers.map((installer) => {
+          const name = `${installer.firstName} ${installer.lastName}`.trim();
+          const waRaw = contactWhatsappRaw(installer);
+          const region = installer.installerCountry === "Argentina"
+            ? installer.installerProvince
+            : installer.installerCountry === "Uruguay"
+            ? installer.installerDepartment
+            : null;
+          return (
+            <ContactMobileCard
+              key={installer.id}
+              onOpen={() => openEdit(installer)}
+              code={`#${installer.leadNumber}`}
+              title={name}
+              subtitle={installer.hasLocalStore ? (installer.storeAddress || "Tiene local") : "Sin local"}
+              phone={installer.phone}
+              whatsapp={waRaw ? { number: waRaw, name, contactId: installer.id, country: countryFromName(installer.installerCountry) } : null}
+              onEmail={installer.email ? () => { setEmailInstaller(installer); setEmailForm({ subject: "", body: "" }); setEmailResult(null); } : null}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs text-muted-foreground">
+                  {[region, installer.installerCountry].filter(Boolean).join(", ") || "Sin ubicación"}
+                </span>
+                {isAdminUser && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteId(installer.id)}
+                    className="-my-2 flex min-h-11 shrink-0 items-center gap-1 px-2 text-xs text-destructive"
+                  >
+                    <Trash2 size={14} /> Eliminar
+                  </button>
+                )}
+              </div>
+            </ContactMobileCard>
+          );
+        })}
+      </div>
+
       {/* ── Table ── */}
-      <div className="rounded-lg border overflow-hidden">
+      <div className="hidden rounded-lg border overflow-hidden md:block">
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -787,16 +837,9 @@ export default function InstallersPage() {
                             <Mail size={14} className="mr-2" /> Enviar email
                           </DropdownMenuItem>
                         )}
-                        {installer.whatsapp && (
-                          <DropdownMenuItem asChild>
-                            <a
-                              href={`https://wa.me/${normalizeWhatsApp(installer.whatsapp)}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="flex items-center gap-2"
-                            >
-                              <WhatsAppIcon size={14} /> Contactar por WhatsApp
-                            </a>
+                        {contactWhatsappRaw(installer) && (
+                          <DropdownMenuItem onClick={() => setWaInstaller(installer)} className="flex items-center gap-2">
+                            <WhatsAppIcon size={14} /> Contactar por WhatsApp
                           </DropdownMenuItem>
                         )}
                         {installer.phone && (

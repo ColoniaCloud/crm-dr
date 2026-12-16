@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { agentOwners } from "@/lib/agents/access";
 import { logOperatorAction } from "@/lib/notifications";
 import { esDemo } from "@/lib/demo-context";
+import { createNotifications } from "@/lib/push";
 import { transporter, FROM, isSmtpConfigured } from "@/lib/mailer";
 import { escapeHtml } from "@/lib/notifications";
 import { createLogger } from "@/lib/logger";
@@ -21,11 +22,19 @@ type Notice = {
 /**
  * Aviso sobre un agente: a sus dueños si los tiene (decisión del Supervisor del
  * equipo: nadie más se entera de lo que hace), si no a los SUPERADMIN.
+ *
+ * `exceptUserIds`: quienes ya lo leyeron en el canal de avisos del agente
+ * (CANALES.md, Fase 4) y no necesitan además la campanita y el mail.
  */
-export async function notifyAgentOwners(agentId: string, payload: Notice): Promise<void> {
+export async function notifyAgentOwners(
+  agentId: string,
+  payload: Notice,
+  options: { exceptUserIds?: string[] } = {}
+): Promise<void> {
   const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { visibleToUserIds: true } });
   const owners = agent ? agentOwners(agent) : null;
-  return notifyUsers(owners ? { id: { in: owners } } : { role: "SUPERADMIN" }, payload);
+  const who: Prisma.UserWhereInput = owners ? { id: { in: owners } } : { role: "SUPERADMIN" };
+  return notifyUsers(options.exceptUserIds?.length ? { AND: [who, { id: { notIn: options.exceptUserIds } }] } : who, payload);
 }
 
 /**
@@ -41,6 +50,11 @@ export async function notifySuperadmins(payload: Notice): Promise<void> {
   return notifyUsers({ role: "SUPERADMIN" }, payload);
 }
 
+/** A los SUPERADMIN menos algunos (los que ya lo leyeron en un canal). */
+export async function notifyUsersExcept(payload: Notice, exceptUserIds: string[]): Promise<void> {
+  return notifyUsers({ role: "SUPERADMIN", id: { notIn: exceptUserIds } }, payload);
+}
+
 async function notifyUsers(who: Prisma.UserWhereInput, payload: Notice): Promise<void> {
   if (esDemo()) return;
   try {
@@ -50,15 +64,15 @@ async function notifyUsers(who: Prisma.UserWhereInput, payload: Notice): Promise
     });
     if (admins.length === 0) return;
 
-    await prisma.notification.createMany({
-      data: admins.map((a) => ({
+    await createNotifications(
+      admins.map((a) => ({
         userId: a.id,
         type: payload.type,
         title: payload.title,
         message: payload.message,
         link: payload.link,
       })),
-    });
+    );
 
     // La base de desarrollo es una copia con los usuarios reales: probar una
     // ronda en local no tiene que llenarle la casilla al equipo.

@@ -6,6 +6,7 @@ import { nextRunAfter } from "@/lib/agents/schedule";
 import { checkBudgetAfterSpend, hasBudget } from "@/lib/agents/budget";
 import { notifyAgentOwners } from "@/lib/agents/notify";
 import { kindImpl } from "@/lib/agents/kinds";
+import { postToNoticeChannel, roundPostContent } from "@/lib/channels/agent-posts";
 
 const log = createLogger("agents/runner");
 
@@ -77,7 +78,13 @@ export async function runAgent(params: {
       });
 
       if (r.spend.costUsd > 0) await checkBudgetAfterSpend(agent.id, now);
-      for (const aviso of r.notify) await notifyAgentOwners(agent.id, aviso);
+      // Con canal de avisos, el parte y los avisos van ahí; la campanita queda para
+      // los dueños que no están en el canal (o para todos, si no se pudo publicar).
+      const enCanal = await postToNoticeChannel(agent, {
+        content: roundPostContent({ trigger: params.trigger, summary: r.summary, notices: r.notify }),
+        cards: r.pendingCount > 0 ? [{ type: "pending_link", count: r.pendingCount }] : undefined,
+      });
+      for (const aviso of r.notify) await notifyAgentOwners(agent.id, aviso, { exceptUserIds: enCanal ?? [] });
       return { ok: true, runId: run.id, status: r.status, summary: r.summary };
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);

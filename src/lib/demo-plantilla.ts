@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { listUsdFromLegacyArs } from "@/lib/usd-price-migration";
 import { hash } from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { exigirDemo } from "@/lib/demo-context";
@@ -130,7 +131,7 @@ async function asegurarCatalogo(): Promise<{
         shade: p.shade,
         brand: p.brand,
         description: p.description,
-        price: p.price,
+        listPriceUsd: listUsdFromLegacyArs(p.price, 1650),
         width: p.width,
         length: p.length,
         warrantyConfig: {

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { transporter, FROM } from "@/lib/mailer";
 import { BRAND } from "@/lib/brand";
 import { esDemo } from "@/lib/demo-context";
+import { createNotifications } from "@/lib/push";
 
 /**
  * Tope de lo que se manda adjunto en un aviso. El portal ya recomprime las
@@ -59,7 +60,8 @@ export function buildAssignmentMessage(params: {
   const eventLabel = eventType === "call" ? "llamada" : "visita";
   const duration = durationMin ? ` (${durationMin} min)` : "";
   const location = [contact.city, contact.state].filter(Boolean).join(", ");
-  const waNum = contact.whatsapp ? normalizeWa(contact.whatsapp) : null;
+  const waRaw = contact.whatsapp?.trim() || contact.phone?.trim() || null;
+  const waNum = waRaw ? normalizeWa(waRaw) : null;
 
   const btn =
     "display:inline-block;padding:8px 18px;border-radius:6px;text-decoration:none;" +
@@ -154,15 +156,15 @@ export async function notifyAdmins(payload: {
     });
     if (admins.length === 0) return;
 
-    await prisma.notification.createMany({
-      data: admins.map((admin) => ({
+    await createNotifications(
+      admins.map((admin) => ({
         userId: admin.id,
         type: payload.type,
         title: payload.title,
         message: payload.message,
         link: payload.link ?? null,
       })),
-    });
+    );
 
     if (!payload.email || !process.env.SMTP_USER) return;
 
@@ -319,9 +321,7 @@ export async function sendNotification(payload: NotifyPayload) {
   const origin = baseUrl || process.env.NEXTAUTH_URL || "";
 
   // 1. Save in-app notification
-  await prisma.notification.create({
-    data: { userId, type, title, message, link: link ?? null },
-  });
+  await createNotifications([{ userId, type, title, message, link: link ?? null }]);
 
   // 2. Send email (fire-and-forget, don't break if it fails)
   if (!process.env.SMTP_USER) return;

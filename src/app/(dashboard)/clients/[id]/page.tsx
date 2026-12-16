@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { RecordConversationButton } from "@/components/channels/record-conversation";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,6 +25,7 @@ import {
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
 import { CallDialog } from "@/components/call-dialog";
+import { useAccion } from "@/hooks/use-accion";
 import { DateTimePicker } from "@/components/ui/date-picker";
 import { UserSearchSelect } from "@/components/user-search-select";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -91,7 +93,7 @@ interface ClientDetail {
   /** CLIENT o RESELLER: esta ficha sirve para los dos (ver revendedores/[id]). */
   type: string;
   creditTier: { id: string; code: string; name: string; limit: string } | null;
-  discountTag: { id: string; code: string; name: string; type: string; value: string; active: boolean } | null;
+  discountTag: { id: string; code: string; name: string; type: string; value: string; active: boolean; level: number | null; operatorCanAssign: boolean } | null;
   consignmentBalance: number;
   /** Si es un Cliente subcliente de un revendedor. */
   reseller: { id: string; firstName: string; lastName: string; company: string | null } | null;
@@ -103,10 +105,11 @@ interface WarrantyInstallationSummary {
   id: string;
   installationNumber: number;
   installationCode: string;
-  activationToken: string;
+  /** Link público (kristallfilm.com). Null para OPERATOR: no recibe el token. */
+  activationUrl: string | null;
   status: string;
   clientName: string;
-  clientEmail: string;
+  clientEmail: string | null;
   clientPhone: string | null;
   clientDni: string | null;
   assetType: string;
@@ -150,6 +153,9 @@ export default function ClientDetailPage() {
   const [visitDialogOpen, setVisitDialogOpen] = useState(false);
   const [subclientDialogOpen, setSubclientDialogOpen] = useState(false);
   const [callDialogOpen, setCallDialogOpen] = useState(false);
+  // Desde la tarjeta del celular o el + de la barra de abajo (?accion=visita|llamada).
+  useAccion("visita", () => setVisitDialogOpen(true));
+  useAccion("llamada", () => setCallDialogOpen(true));
   const [visitSaving, setVisitSaving] = useState(false);
   const [visitForm, setVisitForm] = useState({ assignedToId: "", scheduledDate: "", notes: "" });
 
@@ -349,6 +355,7 @@ export default function ClientDetailPage() {
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          {!editMode && <RecordConversationButton recordType="CONTACT" recordId={clientId} />}
           {editMode ? (
             <>
               <Button size="sm" onClick={handleSaveEdit} disabled={saving}>
@@ -595,20 +602,19 @@ export default function ClientDetailPage() {
           />
         )}
 
-        {/* Etiqueta de descuento (se aplica al crear cada venta) */}
+        {/* Escalafón de descuento (se aplica al crear cada venta o presupuesto) */}
         {client && (
           <DiscountTagCard
             clientId={clientId}
             discountTag={client.discountTag}
-            canEdit={isAdminUser}
+            isAdmin={isAdminUser}
             onChanged={fetchClient}
           />
         )}
 
-        {/* Descuentos pactados producto por producto. Va pegada a la de arriba
-            porque las dos son la misma decisión —a qué precio le vendemos— y
-            porque son EXCLUYENTES: con acuerdos cargados, la etiqueta general de
-            arriba no se aplica. La tarjeta lo dice explícitamente. */}
+        {/* Los acuerdos por producto, anteriores a los escalafones: solo aparece
+            si el contacto tiene alguno cargado. Si lo tiene, el escalafón no se
+            aplica (ver resolveLineTag) y la tarjeta lo dice. */}
         {client && (
           <ProductDiscountsCard
             clientId={clientId}
@@ -939,12 +945,12 @@ export default function ClientDetailPage() {
                       Ver cliente
                     </Button>
                   )}
-                  {inst.status === "PENDING" && (
+                  {inst.status === "PENDING" && inst.activationUrl && (
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={() => {
-                        const url = `${window.location.origin}/garantia/${inst.activationToken}`
+                        const url = inst.activationUrl!
                         navigator.clipboard.writeText(url).catch(() => {})
                         setCopiedToken(inst.id)
                         setTimeout(() => setCopiedToken(null), 2000)
@@ -1118,6 +1124,7 @@ function RollStatusBadge({ status }: { status: string }) {
     IN_USE:    { label: "En uso",     className: "bg-green-100 text-green-700" },
     EXHAUSTED: { label: "Agotado",    className: "bg-orange-100 text-orange-700" },
     VOIDED:    { label: "Anulado",    className: "bg-red-100 text-red-700" },
+    OPEN:      { label: "Abierto",    className: "bg-amber-100 text-amber-700" },
   }
   const { label, className } = map[status] ?? { label: status, className: "" }
   return (

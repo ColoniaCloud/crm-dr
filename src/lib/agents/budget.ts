@@ -5,8 +5,8 @@ import { notifyAgentOwners } from "@/lib/agents/notify";
 /**
  * Tope de gasto mensual por agente (decisión 10 de AGENTES.md).
  *
- * El gasto no se guarda en una columna: es la suma de lo que costó cada ronda y
- * cada mensaje del chat en el mes, igual que el estado de una cuota se calcula
+ * El gasto no se guarda en una columna: es la suma de lo que costó cada ronda,
+ * cada mensaje del chat y cada respuesta en un canal en el mes, igual que el estado de una cuota se calcula
  * al leer en vez de guardarse.
  *
  * Al 80 % avisa una vez por mes (`budgetWarnedFor`). Al 100 % el agente pasa a
@@ -16,11 +16,13 @@ import { notifyAgentOwners } from "@/lib/agents/notify";
 
 export async function monthSpendUsd(agentId: string, now: Date = new Date()): Promise<number> {
   const desde = startOfLocalMonth(now);
-  const [runs, msgs] = await Promise.all([
+  const [runs, msgs, canales] = await Promise.all([
     prisma.agentRun.aggregate({ where: { agentId, startedAt: { gte: desde } }, _sum: { costUsd: true } }),
     prisma.agentMessage.aggregate({ where: { agentId, createdAt: { gte: desde } }, _sum: { costUsd: true } }),
+    // Lo que respondió en canales (decisión 10 de CANALES.md).
+    prisma.channelMessage.aggregate({ where: { authorAgentId: agentId, createdAt: { gte: desde } }, _sum: { costUsd: true } }),
   ]);
-  return Number(runs._sum.costUsd ?? 0) + Number(msgs._sum.costUsd ?? 0);
+  return Number(runs._sum.costUsd ?? 0) + Number(msgs._sum.costUsd ?? 0) + Number(canales._sum.costUsd ?? 0);
 }
 
 /**

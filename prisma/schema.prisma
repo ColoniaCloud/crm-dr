@@ -50,6 +50,10 @@ enum LeadSource {
   SCRAPPER
   MANUAL
   IMPORT
+  // Contacto creado solo, porque escribió por WhatsApp un número que no estaba
+  // en el CRM (ver src/lib/whatsapp/contact-link.ts). Va AL FINAL: MySQL guarda
+  // los ENUM por posición, y meter uno en el medio reescribe la columna.
+  WHATSAPP
 }
 
 enum ContactPointStatus {
@@ -240,6 +244,7 @@ model User {
   quotes                      Quote[]
   assignedUnits               ProductUnit[]               @relation("UnitAssignedTo")
   notifications               Notification[]
+  pushSubscriptions           PushSubscription[]
   stockMovements              StockMovement[]
   activities                  ActivityLog[]               @relation("UserActivities")
   leadActivities              LeadActivity[]              @relation("LeadActivityUser")
@@ -257,6 +262,8 @@ model User {
   expenses                    Expense[]                   @relation("ExpenseCreatedBy")
   recurringExpenses           RecurringExpense[]          @relation("RecurringExpenseCreatedBy")
   peruContacts                PeruContact[]               @relation("PeruContactCreatedBy")
+  distributorInvites          DistributorInvite[]         @relation("DistributorInviteCreatedBy")
+  channelMemberships          ChannelMember[]
 
   @@map("users")
 }
@@ -429,31 +436,32 @@ model Contact {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tags                ContactTag[]
-  visits              Visit[]
-  calls               Call[]
-  quotes              Quote[]
-  sales               Sale[]
-  payments            Payment[]
-  activities          ActivityLog[]        @relation("ContactActivities")
-  leadActivities      LeadActivity[]       @relation("LeadActivities")
-  emails              Email[]              @relation("ContactEmails")
-  portalAccount       ClientPortalAccount?
-  portalNotifications PortalNotification[]
-  accountAdjustments  AccountAdjustment[]
-  portalTokens        PortalAccessToken[]
+  tags                  ContactTag[]
+  visits                Visit[]
+  calls                 Call[]
+  quotes                Quote[]
+  sales                 Sale[]
+  payments              Payment[]
+  activities            ActivityLog[]          @relation("ContactActivities")
+  leadActivities        LeadActivity[]         @relation("LeadActivities")
+  emails                Email[]                @relation("ContactEmails")
+  portalAccount         ClientPortalAccount?
+  portalNotifications   PortalNotification[]
+  accountAdjustments    AccountAdjustment[]
+  portalTokens          PortalAccessToken[]
   portalSupportSessions PortalSupportSession[]
+  portalInviteLogs      PortalInviteLog[]
   // Puntos de Reventa (stock consignado) que viven en el taller de este
   // Contact cuando es un instalador. Solo aplica a Location.type = PUNTO_REVENTA.
-  locations           Location[]
+  locations             Location[]
   // Mi Taller (ver el bloque al final del archivo). Solo se llenan para un
   // Contact con cuenta de portal en nivel INSTALLER.
-  workshopClients     WorkshopClient[]
-  workOrders          WorkOrder[]
-  workshopSettings    WorkshopSettings?
-  workshopServices    WorkshopService[]
-  workshopBookings    WorkshopBooking[]
-  workshopPhotos      WorkshopPhoto[]
+  workshopClients       WorkshopClient[]
+  workOrders            WorkOrder[]
+  workshopSettings      WorkshopSettings?
+  workshopServices      WorkshopService[]
+  workshopBookings      WorkshopBooking[]
+  workshopPhotos        WorkshopPhoto[]
 
   source              LeadSource               @default(MANUAL)
   placeId             String?                  @unique
@@ -536,14 +544,20 @@ model CreditTier {
 /// En PERCENTAGE, `value` es el porcentaje (20 = 20%). En FIXED, es el monto en
 /// pesos que se descuenta de la venta entera (no por item).
 model DiscountTag {
-  id        String   @id @default(cuid())
-  code      String   @unique // "A" | "MAYORISTA" | lo que se cargue
-  name      String
-  type      String   @default("PERCENTAGE") @db.VarChar(10) // PERCENTAGE | FIXED
-  value     Decimal  @db.Decimal(12, 2)
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                String   @id @default(cuid())
+  code              String   @unique // "A" | "MAYORISTA" | lo que se cargue
+  name              String
+  type              String   @default("PERCENTAGE") @db.VarChar(10) // PERCENTAGE | FIXED
+  value             Decimal  @db.Decimal(12, 2)
+  active            Boolean  @default(true)
+  /// Escalafón de descuento: el orden del nivel (1 = el de menor descuento).
+  /// Null = etiqueta de antes de los escalafones (diciembre 2026): ya no se puede
+  /// asignar, y queda solo para que las ventas viejas expliquen su descuento.
+  level             Int?
+  /// Si un OPERATOR puede asignar este escalafón. Los que no, solo ADMIN+.
+  operatorCanAssign Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   contacts                Contact[]
   sales                   Sale[]
@@ -628,25 +642,60 @@ model Call {
 }
 
 model Product {
-  id          String          @id @default(cuid())
-  name        String
-  description String?         @db.Text
-  category    ProductCategory
-  subcategory String? // PREMIUM | NANOCERAMIC | NANOCARBON | SAFETY | PPF (for AUTOMOTIVE)
-  brand       String?
-  width       Decimal?        @db.Decimal(10, 2)
-  length      Decimal?        @db.Decimal(10, 2)
-  shade       String? // e.g., "05", "20", "35" or manual for PPF
-  price       Decimal         @db.Decimal(10, 2)
-  cost        Decimal?        @db.Decimal(10, 2)
-  stock       Int             @default(0)
-  minStock    Int             @default(0)
-  sku         String?         @unique
-  factoryCode String?         @db.VarChar(191) // código del proveedor/fábrica, distinto del sku interno
-  imageUrl    String?         @db.LongText // base64 or URL
-  active      Boolean         @default(true)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id             String          @id @default(cuid())
+  name           String
+  description    String?         @db.Text
+  category       ProductCategory
+  subcategory    String? // PREMIUM | NANOCERAMIC | NANOCARBON | SAFETY | PPF (for AUTOMOTIVE)
+  brand          String?
+  width          Decimal?        @db.Decimal(10, 2)
+  length         Decimal?        @db.Decimal(10, 2)
+  shade          String? // e.g., "05", "20", "35" or manual for PPF
+  /// LEGADO: el precio en pesos con IVA de antes de diciembre 2026. Nadie lo lee
+  /// salvo la conversión a dólares (src/lib/usd-price-migration.ts); queda como
+  /// respaldo de lo que había. El precio vigente es `listPriceUsd`.
+  legacyPriceArs Decimal         @default(0) @map("price") @db.Decimal(10, 2)
+  /// Precio de lista en dólares, final (IVA incluido). Null = todavía sin convertir o sin precio.
+  listPriceUsd   Decimal?        @db.Decimal(10, 2)
+  /// Precio promocional en dólares, final (IVA incluido). Si está y es menor al de lista, es
+  /// el que se cobra en las ventas y el que muestra la web (ver src/lib/pricing.ts).
+  promoPriceUsd  Decimal?        @db.Decimal(10, 2)
+  /// Precio de venta por metro lineal (a todo el ancho del rollo), en dólares y
+  /// final. Null = este producto no se vende fraccionado.
+  meterPriceUsd  Decimal?        @db.Decimal(10, 2)
+  /// Costo landed, en PESOS (lo calcula la recepción de órdenes de compra).
+  cost           Decimal?        @db.Decimal(10, 2)
+  stock          Int             @default(0)
+  minStock       Int             @default(0)
+  sku            String?         @unique
+  factoryCode    String?         @db.VarChar(191) // código del proveedor/fábrica, distinto del sku interno
+  imageUrl       String?         @db.LongText // base64 or URL
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  // ── Catálogo de kristallfilm.com (ver src/lib/web-catalog.ts) ──
+  // La web publica solo los productos de marca Kristall con webPublished.
+  webPublished      Boolean  @default(false)
+  /// Precio de la web: true = el de lista.
+  webPriceAuto      Boolean  @default(true)
+  /// Precio en dólares editado a mano para la web. Solo cuenta con webPriceAuto en false.
+  webPriceUsd       Decimal? @db.Decimal(10, 2)
+  /// LEGADO: el precio web en pesos de antes de diciembre 2026 (ver legacyPriceArs).
+  legacyWebPriceArs Decimal? @map("webPrice") @db.Decimal(10, 2)
+  /// Línea comercial, ej. "Klass", "Keram X". Agrupa productos en la web.
+  webLine           String?  @db.VarChar(100)
+  /// "standard" | "premium"
+  webTier           String?  @db.VarChar(20)
+  /// Tecnología tal como se muestra, ej. "Nano Ceramic", "Dyed + Sputtering".
+  technology        String?  @db.VarChar(100)
+  vlt               Int?
+  uvr               Int?
+  ir                Int?
+  thicknessValue    Decimal? @db.Decimal(6, 2)
+  /// "ply" | "mil" | "micrones"
+  thicknessUnit     String?  @db.VarChar(10)
+  warrantyYears     Int?
 
   quoteItems         QuoteItem[]
   saleItems          SaleItem[]
@@ -665,12 +714,49 @@ model Product {
   @@map("products")
 }
 
+/// Una línea del catálogo de kristallfilm.com, con su logo (ver src/lib/web-line-logo.ts).
+/// Los productos se vinculan por `Product.webLine`: misma línea = mismo slug.
+/// Una línea sin fila acá usa el logo fijo que kristall-web tenga en su código.
+model WebLine {
+  id            String    @id @default(cuid())
+  /// slugify(nombre), igual que kristall-web (lib/catalogo.ts). Único por código, no por índice:
+  /// un @unique nuevo frena el `db push` del deploy.
+  slug          String    @db.VarChar(120)
+  name          String    @db.VarChar(100)
+  /// "image/svg+xml" | "image/png"
+  logoMime      String?   @db.VarChar(40)
+  logo          Bytes?    @db.MediumBlob
+  logoUpdatedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([slug])
+  @@map("web_lines")
+}
+
+/// Cotización del dólar oficial (BNA, venta). Una fila cada vez que cambia: la
+/// última es el respaldo si dolarapi no responde, y las de las últimas horas
+/// valen para los carritos del POS ya armados (src/lib/exchange-rate.ts).
+model UsdRate {
+  id        String   @id @default(cuid())
+  sell      Decimal  @db.Decimal(12, 4)
+  /// Fecha que informa la fuente.
+  quotedAt  DateTime
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("usd_rates")
+}
+
 model ProductDiscount {
   id        String   @id @default(cuid())
   productId String
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   type      String // FIXED | PERCENTAGE
+  /// Si es FIXED, en la moneda de `currency`.
   value     Decimal  @db.Decimal(10, 2)
+  /// "USD". Null = cargado en pesos, antes de la conversión a dólares.
+  currency  String?  @db.VarChar(3)
   label     String?
   createdAt DateTime @default(now())
 
@@ -684,6 +770,8 @@ model PriceTier {
   tierType  String // PACK | VOLUME
   minQty    Int
   price     Decimal  @db.Decimal(10, 2) // PACK: total pack price, VOLUME: per-unit price
+  /// "USD". Null = cargado en pesos, antes de la conversión a dólares.
+  currency  String?  @db.VarChar(3)
   createdAt DateTime @default(now())
 
   @@map("price_tiers")
@@ -707,16 +795,20 @@ model ProductUnit {
 }
 
 model QuoteItem {
-  id           String  @id @default(cuid())
-  quoteId      String
-  quote        Quote   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
-  productId    String
-  product      Product @relation(fields: [productId], references: [id])
-  quantity     Int
-  unitPrice    Decimal @db.Decimal(10, 2)
-  discount     Decimal @default(0) @db.Decimal(10, 2)
-  discountType String  @default("FIXED") @db.VarChar(10)
-  total        Decimal @db.Decimal(10, 2)
+  id               String  @id @default(cuid())
+  quoteId          String
+  quote            Quote   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  productId        String
+  product          Product @relation(fields: [productId], references: [id])
+  quantity         Int
+  unitPrice        Decimal @db.Decimal(10, 2)
+  discount         Decimal @default(0) @db.Decimal(10, 2)
+  discountType     String  @default("FIXED") @db.VarChar(10)
+  /// Neto del descuento a mano de la línea, pero SIN restar `tagDiscount`.
+  total            Decimal @db.Decimal(10, 2)
+  /// Lo que descontó el escalafón del cliente en esta línea, y su texto.
+  tagDiscount      Decimal @default(0) @db.Decimal(10, 2)
+  discountTagLabel String?
 
   @@map("quote_items")
 }
@@ -731,9 +823,15 @@ model Quote {
   status            QuoteStatus @default(DRAFT)
   subtotal          Decimal     @db.Decimal(10, 2)
   discount          Decimal     @default(0) @db.Decimal(10, 2)
+  /// La parte de `discount` que puso el escalafón del cliente, y su texto.
+  tagDiscount       Decimal     @default(0) @db.Decimal(10, 2)
+  discountTagLabel  String?
   tax               Decimal     @default(0) @db.Decimal(10, 2)
   total             Decimal     @db.Decimal(10, 2)
   requiresFactura   Boolean     @default(false)
+  /// Pesos por dólar (BNA) con que se armó. Null = presupuesto de antes de los
+  /// precios en dólares: sus precios incluían el IVA.
+  exchangeRate      Decimal?    @db.Decimal(10, 4)
   validUntil        DateTime?
   notes             String?     @db.Text
   convertedToSaleId String?
@@ -778,6 +876,8 @@ model Sale {
   // Hoy siempre ARS (auditado en agosto 2026: no existe ni una venta pactada en
   // otra moneda). La columna existe para no migrar el día que se venda a Uruguay.
   currency         Currency     @default(ARS)
+  /// Pesos por dólar (BNA) al momento de vender: los productos están en dólares
+  /// y la venta se registra en pesos. Null = venta anterior a diciembre 2026.
   exchangeRate     Decimal?     @db.Decimal(10, 4)
   notes            String?      @db.Text
   createdAt        DateTime     @default(now())
@@ -826,7 +926,17 @@ model SaleItem {
   tagDiscount      Decimal          @default(0) @db.Decimal(10, 2)
   productUnitId    String?          @unique
   productUnit      ProductUnit?     @relation(fields: [productUnitId], references: [id], onDelete: SetNull)
-  warrantyRoll     WarrantyRoll?
+  /// Un rollo por unidad vendida (línea de 10 = 10 rollos). Las ventas de antes
+  /// de diciembre 2026 tienen uno solo por línea, sea cual sea la cantidad.
+  warrantyRolls    WarrantyRoll[]   @relation("RollosDeLaLinea")
+  /// Venta por metro: los metros de CADA corte. `quantity` es la cantidad de
+  /// cortes y `unitPrice` el precio de un corte. Null = rollo entero.
+  meters           Int?
+  /// Venta por metro: el rollo abierto del que salen los cortes.
+  sourceRollId     String?
+  sourceRoll       WarrantyRoll?    @relation("CortesVendidos", fields: [sourceRollId], references: [id])
+  /// Venta por metro: cuántas garantías admite cada corte. Null = 1.
+  warrantiesPerCut Int?
   returnItems      SaleReturnItem[]
   costSnapshot     SaleItemCost?
 
@@ -873,21 +983,30 @@ model Remito {
 }
 
 model Payment {
-  id           String   @id @default(cuid())
-  number       Int      @unique @default(autoincrement())
-  saleId       String
-  sale         Sale     @relation(fields: [saleId], references: [id])
-  contactId    String
-  contact      Contact  @relation(fields: [contactId], references: [id])
-  amount       Decimal  @db.Decimal(10, 2)
-  currency     Currency @default(ARS)
-  exchangeRate Decimal? @db.Decimal(10, 4)
-  method       String?
-  reference    String?
-  notes        String?  @db.Text
-  paidAt       DateTime @default(now())
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String   @id @default(cuid())
+  number          Int      @unique @default(autoincrement())
+  saleId          String
+  sale            Sale     @relation(fields: [saleId], references: [id])
+  contactId       String
+  contact         Contact  @relation(fields: [contactId], references: [id])
+  amount          Decimal  @db.Decimal(10, 2)
+  currency        Currency @default(ARS)
+  exchangeRate    Decimal? @db.Decimal(10, 4)
+  method          String?
+  reference       String?
+  notes           String?  @db.Text
+  paidAt          DateTime @default(now())
+  /// Clave que manda quien registra el pago (hoy, el POS) para que un reintento
+  /// no lo duplique: en la ruta, sin señal, el pago llega al CRM, la respuesta
+  /// se pierde y el vendedor vuelve a tocar "Registrar". Con la misma clave el
+  /// segundo intento devuelve el pago ya creado en vez de crear otro.
+  ///
+  /// Índice común y NO @unique a propósito: un @unique nuevo sobre una tabla con
+  /// filas hace que `prisma db push` pida --accept-data-loss, y el deploy del VPS
+  /// lo rechaza. La unicidad la da el bloqueo de la venta (src/lib/payments.ts).
+  clientRequestId String?  @db.VarChar(64)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   auditLogs   PaymentAuditLog[]
   // Imputación a cuotas. Es OPCIONAL y solo sirve para mostrar qué cuota cubrió
@@ -899,6 +1018,7 @@ model Payment {
   // el CRM o desde la app móvil no tiene una acá.
   declaration PaymentDeclaration?
 
+  @@index([clientRequestId])
   @@map("payments")
 }
 
@@ -975,6 +1095,26 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@map("notifications")
+}
+
+/// Un celular (o navegador) donde el usuario prendió los avisos push. Cada
+/// aviso de la campanita sale también a todos sus dispositivos (src/lib/push.ts).
+/// `endpoint` identifica al dispositivo; sin @unique a propósito: un @unique
+/// nuevo frena el `db push` del deploy. La unicidad la asegura el upsert manual.
+model PushSubscription {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String    @db.VarChar(1024)
+  p256dh     String    @db.VarChar(255)
+  auth       String    @db.VarChar(255)
+  userAgent  String?   @db.VarChar(255)
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+
+  @@index([userId])
+  @@index([endpoint(length: 255)])
+  @@map("push_subscriptions")
 }
 
 model Competitor {
@@ -1308,6 +1448,9 @@ enum WarrantyRollStatus {
   IN_USE
   EXHAUSTED
   VOIDED
+  /// Abierto para vender por metro: salió del stock de rollos cerrados y se
+  /// corta (ver src/lib/rollo-cortes.ts). Al final del enum, como todo valor nuevo.
+  OPEN
 }
 
 // Custodia física de un rollo mientras sigue siendo stock de la empresa
@@ -1441,8 +1584,11 @@ model WarrantyRoll {
   lot               WarrantyLot        @relation(fields: [lotId], references: [id], onDelete: Cascade)
   productId         String
   product           Product            @relation(fields: [productId], references: [id])
-  saleItemId        String?            @unique
-  saleItem          SaleItem?          @relation(fields: [saleItemId], references: [id], onDelete: SetNull)
+  saleItemId        String?
+  // `onUpdate: Restrict` no es decorativo: al dejar de ser @unique, Prisma tiene que
+  // rehacer la clave foránea y, sin un cambio en ella, contra MariaDB rehace la de
+  // OTRA tabla (bug) y el db push del deploy falla a mitad de camino.
+  saleItem          SaleItem?          @relation("RollosDeLaLinea", fields: [saleItemId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   unitId            String?            @unique
   unit              ProductUnit?       @relation(fields: [unitId], references: [id], onDelete: SetNull)
   fullRollCode      String             @unique
@@ -1470,6 +1616,19 @@ model WarrantyRoll {
   /// si los m² pedidos superan el saldo, y un rollo sin este dato no genera
   /// ninguno. El saldo se calcula, no se guarda — ver src/lib/rollo-m2.ts.
   totalM2           Decimal?           @db.Decimal(10, 2)
+  /// Venta por metro. En un rollo abierto (OPEN), los metros que tenía al
+  /// abrirlo; en un corte, los metros del corte. Null en los rollos enteros.
+  lengthM           Int?
+  /// Un corte apunta al rollo abierto del que salió. Lo que le queda a ese
+  /// rollo es lengthM − la suma de sus cortes (src/lib/rollo-cortes.ts).
+  parentRollId      String?
+  parentRoll        WarrantyRoll?      @relation("CortesDelRollo", fields: [parentRollId], references: [id])
+  cuts              WarrantyRoll[]     @relation("CortesDelRollo")
+  /// Tope de garantías de ESTE rollo; pisa el del producto. Lo usan los cortes,
+  /// que se venden con la cantidad elegida al vender. Null = el del producto.
+  maxInstallations  Int?
+  openedAt          DateTime?
+  cutSaleItems      SaleItem[]         @relation("CortesVendidos")
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
@@ -1479,6 +1638,8 @@ model WarrantyRoll {
   // squareMetersUsed por acá es lo que da los m² que quedan en el rollo.
   workOrderItems WorkOrderItem[]
 
+  @@index([saleItemId])
+  @@index([parentRollId])
   @@map("warranty_rolls")
 }
 
@@ -1717,6 +1878,37 @@ model PortalAccessToken {
   @@index([contactId, purpose])
   @@index([expiresAt])
   @@map("portal_access_tokens")
+}
+
+enum PortalInviteStatus {
+  SENT
+  FAILED
+}
+
+/// Cada vez que un operador intentó mandar la invitación al portal desde la
+/// ficha, con el resultado. Lo muestra el diálogo "Acceso al Portal" debajo del
+/// botón de invitar. Es un registro, no un estado: no se lee para decidir nada.
+///
+/// Distinto de PortalAccessToken (solo existe si el token se generó, y se
+/// invalida al pedir otro) y de OperatorAuditLog (solo registra lo que salió bien).
+model PortalInviteLog {
+  id          String             @id @default(cuid())
+  contactId   String
+  contact     Contact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  // Quién la mandó. Sin relación a User, igual que PortalSupportSession: el
+  // nombre queda congelado.
+  userId      String
+  userName    String
+  // Email al que se intentó mandar y nivel con el que se invitó, congelados.
+  sentToEmail String
+  accessLevel PortalAccessLevel
+  status      PortalInviteStatus
+  // Solo en FAILED: qué falló, en palabras del operador.
+  error       String?            @db.VarChar(500)
+  createdAt   DateTime           @default(now())
+
+  @@index([contactId, createdAt])
+  @@map("portal_invite_logs")
 }
 
 // Un operador del CRM entra al panel de un Cliente para configurárselo
@@ -2266,6 +2458,13 @@ model WorkshopBooking {
   /// Aleatorio y no el id: va en una URL que se manda por correo (F0-23).
   cancelToken String @unique
 
+  /// La llave de los botones Confirmar / Rechazar del WhatsApp al instalador
+  /// (ver `whatsapp/booking-actions.ts`). Va en el payload del botón, que vuelve
+  /// por el webhook: aleatoria y no el id, igual que `cancelToken`, y distinta de
+  /// ella porque esa la tiene el cliente. Null en los pedidos anteriores a los
+  /// botones: esos se responden desde el panel.
+  actionToken String? @unique
+
   /// Se llena al confirmar. Es el puente al mundo de Mi Taller.
   workOrderId String?    @unique
   workOrder   WorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
@@ -2658,6 +2857,9 @@ enum AgentKind {
   /// Supervisor del equipo: audita a los usuarios, les recuerda sus tareas y
   /// los guía con tareas que le encargan sus dueños.
   TEAM_SUPERVISOR
+  /// Tomás, el de licitaciones: sigue la vigía de /licitaciones, busca a pedido
+  /// y contesta en Canales. Solo SUPERADMIN.
+  TENDER_SCOUT
 }
 
 enum AgentStatus {
@@ -2722,13 +2924,19 @@ model Agent {
   visibleToUserIds Json?
   /// Mes ("2026-10") en que ya se avisó el 80 % del tope, para avisar una sola vez.
   budgetWarnedFor  String?
+  /// Canal donde publica el parte de cada ronda y sus avisos (CANALES.md, Fase 4).
+  /// Sin relación: si el canal ya no sirve (archivado, lo lee alguien que no
+  /// debe), los avisos vuelven a la campanita de sus dueños.
+  noticeChannelId  String?
   createdById      String
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 
-  runs     AgentRun[]
-  actions  AgentAction[]
-  messages AgentMessage[]
+  runs         AgentRun[]
+  actions      AgentAction[]
+  messages     AgentMessage[]
+  /// Canales donde está sumado (CANALES.md, Fase 2).
+  channelLinks ChannelAgent[]
 
   @@index([status, nextRunAt])
   @@map("agents")
@@ -2972,8 +3180,8 @@ model SaleItemCost {
 /// automatizaciones (agentes, garantías, portal). `placeId` es el id de Google
 /// Places y evita cargar dos veces el mismo local.
 model PeruContact {
-  id           String   @id @default(cuid())
-  placeId      String?  @unique
+  id           String  @id @default(cuid())
+  placeId      String? @unique
   name         String
   category     String?
   address      String?
@@ -2990,8 +3198,8 @@ model PeruContact {
   lng          Float?
   rating       Float?
   ratingsTotal Int?
-  contacted    Boolean  @default(false)
-  notes        String?  @db.Text
+  contacted    Boolean @default(false)
+  notes        String? @db.Text
 
   createdById String?
   createdBy   User?    @relation("PeruContactCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -3056,8 +3264,284 @@ model WhatsAppCloudContact {
   waId      String   @id
   name      String?
   profile   Json?
+  /// La ficha del CRM a la que corresponde este número (id de `Contact`), una
+  /// vez que se la encontró por teléfono o se la creó sola. Sin relación a
+  /// propósito, igual que `WhatsAppCloudMessage.contactId`: si la ficha se borra
+  /// el id queda colgado y se vuelve a resolver en el próximo mensaje.
+  contactId String?
   firstSeen DateTime @default(now())
   lastSeen  DateTime @default(now())
 
+  @@index([contactId])
   @@map("whatsapp_cloud_contacts")
+}
+
+/// Cómo salió el envío de una invitación por un canal (WhatsApp o mail).
+enum InviteChannelStatus {
+  /// Todavía no se intentó.
+  PENDING
+  SENT
+  FAILED
+  /// No había dato para ese canal (o el servicio no está configurado).
+  SKIPPED
+}
+
+/// Invitación personalizada a la página de distribuidores de Perú
+/// (kristallfilm.com/distribuidores-peru/<token>). La crea un SUPERADMIN con los
+/// cuatro datos del invitado; el CRM le manda el link por WhatsApp y por mail, y
+/// kristall-web lee nombre y negocio con el token para saludarlo.
+/// Ver src/lib/distributor-invite.ts.
+model DistributorInvite {
+  id       String @id @default(cuid())
+  /// Valor aleatorio que va en la URL pública. No es el id: lo que queda a la
+  /// vista en un link compartible no debe ser un id interno.
+  token    String @unique
+  name     String
+  business String
+  /// Solo dígitos con código de país (51987654321), como lo pide la Cloud API.
+  phone    String
+  email    String
+
+  whatsappStatus InviteChannelStatus @default(PENDING)
+  whatsappSentAt DateTime?
+  whatsappError  String?             @db.Text
+  emailStatus    InviteChannelStatus @default(PENDING)
+  emailSentAt    DateTime?
+  emailError     String?             @db.Text
+
+  firstOpenedAt DateTime?
+  lastOpenedAt  DateTime?
+  openCount     Int       @default(0)
+  /// Con fecha, el link deja de andar (la página muestra que ya no está disponible).
+  revokedAt     DateTime?
+
+  createdById String?
+  createdBy   User?    @relation("DistributorInviteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdAt])
+  @@map("distributor_invites")
+}
+
+// ─── Vigía de licitaciones (solo SUPERADMIN, ver src/lib/tenders/) ────────────
+
+/// Configuración de la búsqueda de licitaciones. Una sola fila, id "default".
+/// `nextRunAt` la fija el código (cada `intervalDays`, corrida al lunes si cae
+/// en fin de semana); el cron solo pregunta si ya llegó.
+model TenderWatchConfig {
+  id            String    @id @default("default")
+  enabled       Boolean   @default(true)
+  intervalDays  Int       @default(4)
+  /// Códigos de jurisdicción a revisar (NACION, MZA, RN…; ver jurisdictions.ts).
+  jurisdictions Json
+  /// Palabras extra que también cuentan como "puede ser de láminas".
+  extraTerms    Json?
+  /// Además de la campanita, avisar por mail a los SUPERADMIN cuando aparece algo abierto.
+  notifyByEmail Boolean   @default(false)
+  nextRunAt     DateTime?
+  lastRunAt     DateTime?
+  updatedById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("tender_watch_config")
+}
+
+/// Cada pasada de la búsqueda, programada o manual.
+model TenderRun {
+  id             String    @id @default(cuid())
+  /// SCHEDULED | MANUAL
+  trigger        String    @db.VarChar(16)
+  /// RUNNING | DONE | FAILED
+  status         String    @db.VarChar(16)
+  jurisdictions  Json
+  /// Procesos leídos de los portales, antes de cualquier filtro.
+  scanned        Int       @default(0)
+  /// Los que pasaron el filtro de palabras y se le mostraron a la IA (o ya estaban).
+  candidates     Int       @default(0)
+  created        Int       @default(0)
+  updated        Int       @default(0)
+  /// Resultado por fuente: [{ code, ok, scanned, error? }]
+  sources        Json?
+  error          String?   @db.Text
+  startedById    String?
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
+  /// Búsqueda específica: solo estas palabras (null = las de siempre más las extra de la configuración).
+  terms          Json?
+  /// La pidió Tomás (el agente de licitaciones) desde una conversación: ahí avisa cuando termina.
+  agentId        String?
+  replyChannelId String?
+
+  @@index([startedAt])
+  @@map("tender_runs")
+}
+
+/// Un proceso de compra pública que puede ser de láminas.
+model TenderOpportunity {
+  id                String    @id @default(cuid())
+  /// Jurisdicción del portal donde se encontró (NACION, MZA…).
+  jurisdiction      String    @db.VarChar(16)
+  processNumber     String    @db.VarChar(80)
+  expediente        String?   @db.VarChar(120)
+  title             String    @db.Text
+  processType       String?   @db.VarChar(120)
+  /// Unidad ejecutora / organismo que compra.
+  buyer             String?   @db.VarChar(255)
+  buyerGroup        String?   @db.VarChar(255)
+  /// Provincia donde está el organismo, si se sabe (para los nacionales la deduce la IA).
+  province          String?   @db.VarChar(40)
+  place             String?   @db.VarChar(255)
+  openingAt         DateTime?
+  /// Estado tal como lo muestra el portal.
+  statusRaw         String?   @db.VarChar(80)
+  /// OPEN | EVALUATION | AWARDED | CANCELLED (ver status.ts)
+  status            String    @db.VarChar(16)
+  statusChangedAt   DateTime?
+  url               String?   @db.Text
+  /// HIGH | MAYBE | NO — lo decide la IA sobre el nombre del proceso.
+  relevance         String    @db.VarChar(8)
+  /// SEGURIDAD | CONTROL_SOLAR | ESMERILADO | VEHICULAR | OBRA | OTRO
+  category          String?   @db.VarChar(20)
+  aiNote            String?   @db.Text
+  participantsCount Int?
+  offersCount       Int?
+  /// [{ supplier, cuit, amount, currency, ocNumber }]
+  awards            Json?
+  detailFetchedAt   DateTime?
+  /// Lo descartó un usuario: no vuelve a aparecer en la lista ni en los avisos.
+  dismissed         Boolean   @default(false)
+  notes             String?   @db.Text
+  firstSeenAt       DateTime  @default(now())
+  lastSeenAt        DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([jurisdiction, processNumber])
+  @@index([status, openingAt])
+  @@index([relevance])
+  @@index([firstSeenAt])
+  @@map("tender_opportunities")
+}
+
+// ─── Canales: chat del equipo (ver CANALES.md en la raíz de POLARIZADOS) ─────
+//
+// Canales (#ventas), mensajes directos y, más adelante, conversaciones pegadas a
+// un registro. Todo es un Channel con distinto `kind`.
+//
+// Sin @unique ni @@unique a propósito: `prisma db push` pide --accept-data-loss
+// por cualquier índice único nuevo y el deploy del VPS se queda en la versión
+// anterior. Lo que tiene que ser único (el nombre de un canal, el directo entre
+// las mismas personas) lo controla src/lib/channels/.
+
+enum ChannelKind {
+  CHANNEL
+  DIRECT
+  RECORD
+}
+
+enum ChannelMessageStatus {
+  DONE
+  PENDING
+  FAILED
+}
+
+model Channel {
+  id            String      @id @default(cuid())
+  kind          ChannelKind
+  /// Solo CHANNEL: "ventas", sin #. Único entre los canales no archivados (en código).
+  name          String?
+  description   String?     @db.Text
+  isPrivate     Boolean     @default(false)
+  /// Solo DIRECT: ids de los miembros ordenados y unidos por coma. Sirve para
+  /// encontrar el directo que ya existe entre esas mismas personas.
+  directKey     String?     @db.VarChar(512)
+  /// Solo RECORD (Fase 3): "SALE" | "CONTACT" | "WARRANTY_CLAIM" y su id.
+  recordType    String?
+  recordId      String?
+  archivedAt    DateTime?
+  createdById   String
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  /// Fecha del último mensaje, para ordenar la lista sin agregar.
+  lastMessageAt DateTime?
+
+  members  ChannelMember[]
+  agents   ChannelAgent[]
+  messages ChannelMessage[]
+
+  @@index([kind, archivedAt])
+  @@index([directKey])
+  @@index([recordType, recordId])
+  @@map("channels")
+}
+
+model ChannelMember {
+  id         String    @id @default(cuid())
+  channelId  String
+  channel    Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadAt DateTime?
+  muted      Boolean   @default(false)
+  joinedAt   DateTime  @default(now())
+
+  @@index([channelId, userId])
+  @@index([userId])
+  @@map("channel_members")
+}
+
+/// Un agente sumado a una conversación: recién ahí se lo puede mencionar (decisión 4 de CANALES.md).
+/// Un solo par canal-agente, controlado en código (sin @@unique, ver el comentario del modelo Channel).
+model ChannelAgent {
+  id        String   @id @default(cuid())
+  channelId String
+  channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  agentId   String
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  addedById String
+  createdAt DateTime @default(now())
+
+  @@index([channelId, agentId])
+  @@index([agentId])
+  @@map("channel_agents")
+}
+
+model ChannelMessage {
+  id            String               @id @default(cuid())
+  channelId     String
+  channel       Channel              @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  /// Respuesta dentro de un hilo: id del mensaje que lo abrió (Fase 2).
+  parentId      String?
+  /// Uno de los dos: lo escribió una persona o un agente (Fase 2).
+  authorUserId  String?
+  authorAgentId String?
+  /// Nombre copiado al escribir, para no consultar User/Agent al dibujar.
+  authorName    String
+  /// Las menciones van como <@idDeUsuario>; la pantalla las cambia por el nombre.
+  content       String               @db.Text
+  status        ChannelMessageStatus @default(DONE)
+  /// { "userIds": [...] } — a quién menciona, para notificar y contar menciones sin leer.
+  mentions      Json?
+  /// Tarjetas del agente (Fase 2).
+  attachments   Json?
+  /// Rol más bajo del canal con el que respondió un agente (Fase 2).
+  audienceRole  String?
+  /// Respuesta de un agente: el mensaje donde lo mencionaron. Sirve para reintentar.
+  replyToId     String?
+  error         String?              @db.Text
+  inputTokens   Int                  @default(0)
+  outputTokens  Int                  @default(0)
+  costUsd       Decimal              @default(0) @db.Decimal(10, 6)
+  editedAt      DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime             @default(now())
+  /// Cambia al editar o borrar: la pantalla pide "lo que cambió desde" esta fecha.
+  updatedAt     DateTime             @updatedAt
+
+  @@index([channelId, createdAt])
+  @@index([channelId, updatedAt])
+  @@index([parentId, createdAt])
+  @@index([authorAgentId, createdAt])
+  @@map("channel_messages")
 }

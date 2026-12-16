@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { round2 } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
 import { logOperatorAction, notifyAdmins, escapeHtml } from "@/lib/notifications";
 import { z } from "zod";
 import { validateBody } from "@/lib/api-validation";
+import { calcQuote } from "@/lib/quote-calc";
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api/quotes");
 
@@ -21,6 +24,8 @@ const createQuoteSchema = z.object({
   validUntil: z.string().optional(),
   notes: z.string().optional(),
   requiresFactura: z.boolean().optional(),
+  /** false = no aplicarle a este presupuesto el escalafón del cliente. */
+  applyTier: z.boolean().default(true),
 });
 
 export async function GET() {
@@ -77,60 +82,31 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = validateBody(createQuoteSchema, body);
     if (!parsed.success) return parsed.response;
-    const { contactId, items, validUntil, notes, requiresFactura } = parsed.data;
+    const { contactId, items, validUntil, notes, requiresFactura, applyTier } = parsed.data;
 
-    // Calculate per-item totals accounting for per-item discounts
-    const processedItems = items.map(
-      (item: { productId: string; quantity: number; unitPrice: number; discount?: number; discountType?: string }) => {
-        const lineTotal = item.quantity * item.unitPrice;
-        let discountAmount = 0;
-        if (item.discount && item.discount > 0) {
-          discountAmount = item.discountType === "PERCENT"
-            ? lineTotal * (item.discount / 100)
-            : item.discount;
-        }
-        return {
-          productId: item.productId,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          discount: item.discount || 0,
-          discountType: item.discountType || "FIXED",
-          total: lineTotal - discountAmount,
-        };
-      }
-    );
-
-    const subtotal = processedItems.reduce((sum: number, i: { total: number }) => sum + i.total, 0);
-    // Sin IVA encima, igual que las ventas: el precio de lista ya lo incluye, y
-    // el presupuesto tiene que prometer el mismo numero que despues se cobra.
-    // `requiresFactura` se sigue guardando porque viaja a la venta cuando el
-    // presupuesto se convierte, y es lo que dispara el recordatorio de
-    // facturacion (src/lib/factura-notify.ts).
-    const tax = 0;
-    const total = subtotal;
+    // Descuentos a mano por ítem + el escalafón del cliente (src/lib/quote-calc.ts).
+    const { items: processedItems, subtotal, tagDiscount, discountTagLabel } =
+      await calcQuote(contactId, items, applyTier);
+    // Igual que las ventas: el precio de lista ya incluye el IVA. El
+    // presupuesto tiene que prometer el mismo numero que despues se cobra.
+    const total = round2(subtotal - tagDiscount);
+    const exchangeRate = (await getUsdRate())?.venta ?? null;
 
     const quote = await prisma.quote.create({
       data: {
         contactId,
         userId: session.user.id,
         subtotal,
-        discount: 0,
-        tax,
+        discount: tagDiscount,
+        tagDiscount,
+        discountTagLabel,
         total,
+        exchangeRate,
         requiresFactura: requiresFactura || false,
         validUntil: validUntil ? new Date(validUntil) : null,
         notes,
         items: {
-          create: processedItems.map(
-            (item: { productId: string; quantity: number; unitPrice: number; discount: number; discountType: string; total: number }) => ({
-              productId: item.productId,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              discount: item.discount,
-              discountType: item.discountType,
-              total: item.total,
-            })
-          ),
+          create: processedItems,
         },
       },
       include: {

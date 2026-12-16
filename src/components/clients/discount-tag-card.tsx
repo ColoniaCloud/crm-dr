@@ -6,46 +6,38 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Tag } from "@/components/icons";
-import { useCurrency } from "@/contexts/currency-context";
+import { describeTag, formatPct } from "@/lib/discount-tag-calc";
 
-interface DiscountTagInfo {
+interface Tier {
   id: string;
   code: string;
   name: string;
   type: string;
   value: string;
   active: boolean;
-}
-
-interface DiscountTagCardProps {
-  clientId: string;
-  discountTag: DiscountTagInfo | null;
-  canEdit: boolean;
-  onChanged?: () => void;
-}
-
-/** Valor sin ambigüedad: `20%` o `$50.000`. */
-function describeValue(tag: { type: string; value: string }, formatCurrency: (n: number) => string) {
-  const v = Number(tag.value);
-  return tag.type === "FIXED" ? formatCurrency(v) : `${v}%`;
+  /** Null = etiqueta de antes de los escalafones. */
+  level: number | null;
+  operatorCanAssign: boolean;
 }
 
 /**
- * Etiqueta de descuento del Cliente.
+ * Escalafón de descuento del cliente: el porcentaje que se le aplica solo en cada
+ * venta y presupuesto nuevos.
  *
- * Va pegada a CreditTierCard porque las dos contestan preguntas de la misma
- * conversación —cuánto le fiamos, a qué precio le vendemos— pero son
- * independientes: tener etiqueta no habilita consignación ni al revés.
- *
- * El descuento **no** se aplica acá ni en el formulario: se calcula en el
- * servidor al crear cada venta (src/lib/discount-tags.ts), que es lo que hace
- * que también valga para las ventas que entran por el POS del vendedor.
- *
- * `null` en el selector desasigna: el cliente vuelve a precio de lista.
+ * Lo asigna cualquier usuario, pero un OPERATOR solo entre los que tienen
+ * `operatorCanAssign`. Acá se muestran deshabilitados; quien lo hace cumplir es el
+ * servidor (src/lib/discount-tier.ts). El descuento tampoco se calcula acá
+ * (src/lib/discount-tags.ts), así que también vale para las ventas del POS.
  */
-export function DiscountTagCard({ clientId, discountTag, canEdit, onChanged }: DiscountTagCardProps) {
-  const { format: formatCurrency } = useCurrency();
-  const [tags, setTags] = useState<DiscountTagInfo[]>([]);
+export function DiscountTagCard({
+  clientId, discountTag, isAdmin, onChanged,
+}: {
+  clientId: string;
+  discountTag: Tier | null;
+  isAdmin: boolean;
+  onChanged?: () => void;
+}) {
+  const [tiers, setTiers] = useState<Tier[]>([]);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState(discountTag?.id ?? "NONE");
   const [saving, setSaving] = useState(false);
@@ -54,14 +46,18 @@ export function DiscountTagCard({ clientId, discountTag, canEdit, onChanged }: D
   useEffect(() => {
     fetch("/api/discount-tags")
       .then((r) => (r.ok ? r.json() : []))
-      // Las inactivas se listan para /settings; acá no se pueden elegir.
-      .then((all: DiscountTagInfo[]) => setTags(Array.isArray(all) ? all.filter((t) => t.active) : []))
+      .then((all: Tier[]) =>
+        setTiers(Array.isArray(all) ? all.filter((t) => t.active && t.level !== null) : [])
+      )
       .catch(() => {});
   }, []);
 
   useEffect(() => {
     setSelected(discountTag?.id ?? "NONE");
   }, [discountTag?.id]);
+
+  // Un operador no puede mover a un cliente que ya está en un nivel reservado.
+  const canEdit = isAdmin || !discountTag || discountTag.operatorCanAssign;
 
   async function save() {
     setSaving(true);
@@ -86,7 +82,7 @@ export function DiscountTagCard({ clientId, discountTag, canEdit, onChanged }: D
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle className="flex items-center gap-2 text-base">
-          <Tag className="h-4 w-4" />Etiqueta de descuento
+          <Tag className="h-4 w-4" />Escalafón de descuento
         </CardTitle>
         {canEdit && !editing && (
           <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
@@ -98,43 +94,44 @@ export function DiscountTagCard({ clientId, discountTag, canEdit, onChanged }: D
         {editing ? (
           <div className="space-y-2">
             <Select value={selected} onValueChange={setSelected}>
-              <SelectTrigger><SelectValue placeholder="Elegir etiqueta" /></SelectTrigger>
+              <SelectTrigger aria-label="Escalafón de descuento"><SelectValue placeholder="Elegir escalafón" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="NONE">Sin etiqueta (precio de lista)</SelectItem>
-                {tags.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.code} — {t.name} ({describeValue(t, formatCurrency)})
-                  </SelectItem>
-                ))}
+                <SelectItem value="NONE">Sin escalafón (precio de lista)</SelectItem>
+                {tiers.map((t) => {
+                  const reservado = !isAdmin && !t.operatorCanAssign;
+                  return (
+                    <SelectItem key={t.id} value={t.id} disabled={reservado}>
+                      {t.name} — {formatPct(Number(t.value))}{reservado ? " (solo administradores)" : ""}
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
-            {tags.length === 0 && (
+            {tiers.length === 0 && (
               <p className="text-xs text-muted-foreground">
-                No hay etiquetas activas. Se crean en Configuración.
+                No hay escalafones cargados. Se crean en Configuración.
               </p>
             )}
             {error && <p className="text-xs text-destructive">{error}</p>}
             <div className="flex gap-2">
               <Button size="sm" onClick={save} disabled={saving}>{saving ? "Guardando..." : "Guardar"}</Button>
-              <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setSelected(discountTag?.id ?? "NONE"); }}>Cancelar</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setError(""); setSelected(discountTag?.id ?? "NONE"); }}>Cancelar</Button>
             </div>
           </div>
         ) : discountTag ? (
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge>{discountTag.code} — {discountTag.name}</Badge>
-              <span className="font-medium">{describeValue(discountTag, formatCurrency)} de descuento</span>
-            </div>
+            <Badge>{describeTag(discountTag)}</Badge>
             <p className="text-muted-foreground">
               {discountTag.active
-                ? discountTag.type === "FIXED"
-                  ? "Se descuenta ese monto del total de cada venta nueva."
-                  : "Se descuenta ese porcentaje del precio de lista en cada venta nueva."
-                : "La etiqueta está desactivada: por ahora se le vende a precio de lista."}
+                ? "Se descuenta solo en cada venta y presupuesto nuevos."
+                : "Está desactivado: por ahora se le vende a precio de lista."}
             </p>
+            {!canEdit && (
+              <p className="text-xs text-muted-foreground">Solo un administrador puede cambiar este escalafón.</p>
+            )}
           </div>
         ) : (
-          <p className="text-muted-foreground">Sin etiqueta — se le vende a precio de lista.</p>
+          <p className="text-muted-foreground">Sin escalafón — se le vende a precio de lista.</p>
         )}
       </CardContent>
     </Card>

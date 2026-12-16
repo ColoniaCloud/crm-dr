@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   // 200 para toda la cuenta —compartida con decenas de sitios—, y el 9/09/2026
   // eso dejo el CRM caido media hora en bucle de reinicio. Ver
   // docs/incidente-2026-09-09-crm-caido.md en la raiz del proyecto.
-  experimental: { cpus: 4 },
+  experimental: { cpus: 4, proxyClientMaxBodySize: "20mb" },
   serverExternalPackages: ["@prisma/client", "bcryptjs", "nodemailer", "pino", "pino-pretty", "imapflow", "mailparser"],
   poweredByHeader: false,
   turbopack: {
@@ -36,6 +36,38 @@ const nextConfig: NextConfig = {
               "img-src 'self' data: blob: https://maps.googleapis.com https://maps.gstatic.com https://maps.google.com https://*.googleapis.com https://*.gstatic.com",
               "font-src 'self' data: https://fonts.gstatic.com",
               "connect-src 'self' https://maps.googleapis.com https://nominatim.openstreetmap.org https://*.sentry.io",
+              "worker-src 'self' blob:",
+              "frame-ancestors 'none'",
+            ].join("; "),
+          },
+        ],
+      },
+      {
+        // El service worker de los avisos push (public/sw.js). Sin caché: el
+        // navegador lo revisa en cada carga y toma una versión nueva enseguida.
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, max-age=0" },
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+        ],
+      },
+      {
+        // La página que conecta números de WhatsApp carga el SDK de Meta y habla
+        // con facebook.com (ver src/app/(dashboard)/whatsapp/conectar). Solo esta
+        // ruta: el resto del CRM sigue sin poder cargar scripts de terceros.
+        // Next aplica la última regla que coincide, así que esta reemplaza a la de arriba.
+        source: "/whatsapp/conectar",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' data: blob: https://*.facebook.com https://*.fbcdn.net",
+              "font-src 'self' data: https://fonts.gstatic.com",
+              "connect-src 'self' https://*.facebook.com https://connect.facebook.net https://*.sentry.io",
+              "frame-src https://*.facebook.com",
               "worker-src 'self' blob:",
               "frame-ancestors 'none'",
             ].join("; "),

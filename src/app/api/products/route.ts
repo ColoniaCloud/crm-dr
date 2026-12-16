@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
+import { parseWebFields } from "@/lib/web-catalog";
 import { ensureWarrantyRolls } from "@/lib/warranty";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
-import { faltanMedidas } from "@/lib/product-medidas";
+import { faltanMedidas, faltanMedidasParaMetros } from "@/lib/product-medidas";
 import { canSeeFactoryCost, hideFactoryCost } from "@/lib/money-visibility";
+import { parsePriceFields, withPrices } from "@/lib/pricing";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 const log = createLogger("api/products");
 
 export async function GET(request: Request) {
@@ -39,6 +43,8 @@ export async function GET(request: Request) {
       ];
     }
 
+    await ensureUsdPrices();
+    const rate = (await getUsdRate())?.venta ?? null;
     const products = await prisma.product.findMany({
       where,
       include: {
@@ -50,7 +56,7 @@ export async function GET(request: Request) {
     });
 
     // El costo de fábrica es solo de SUPERADMIN (lib/money-visibility.ts).
-    return NextResponse.json(products.map((p) => hideFactoryCost(p, session.user.role)));
+    return NextResponse.json(products.map((p) => withPrices(hideFactoryCost(p, session.user.role), rate)));
   } catch (error) {
     log.error({ err: error }, "Error fetching products");
     return NextResponse.json({ error: "Error fetching products" }, { status: 500 });
@@ -81,6 +87,13 @@ export async function POST(request: Request) {
     const { discounts, priceTiers, warrantyConfig, ...productData } = body;
     // Quien no ve el costo de fábrica tampoco lo carga.
     if (!canSeeFactoryCost(session.user.role)) delete productData.cost;
+    // Se publica en la web desde la ficha, una vez que tiene SKU, marca y línea.
+    delete productData.webPublished;
+    const web = parseWebFields(productData);
+    if (web.error) return NextResponse.json({ error: web.error }, { status: 400 });
+    const prices = parsePriceFields(productData);
+    if (prices.error) return NextResponse.json({ error: prices.error }, { status: 400 });
+    Object.assign(productData, web.data, prices.data);
 
     const falta = faltanMedidas({
       category: productData.category,
@@ -89,6 +102,8 @@ export async function POST(request: Request) {
       length: productData.length,
     });
     if (falta) return NextResponse.json({ error: falta }, { status: 400 });
+    const faltaMetros = faltanMedidasParaMetros(productData);
+    if (faltaMetros) return NextResponse.json({ error: faltaMetros }, { status: 400 });
 
     const product = await prisma.$transaction(async (tx) => {
       const created = await tx.product.create({ data: productData });
@@ -124,6 +139,7 @@ export async function POST(request: Request) {
             productId: created.id,
             type: d.type,
             value: d.value,
+            currency: "USD",
             label: d.label ?? null,
           })),
         });
@@ -136,6 +152,7 @@ export async function POST(request: Request) {
             tierType: t.tierType,
             minQty: t.minQty,
             price: t.price,
+            currency: "USD",
           })),
         });
       }
@@ -152,7 +169,10 @@ export async function POST(request: Request) {
     });
 
     await logOperatorAction({ userId: session.user.id, action: "CREATE_PRODUCT", entityType: "PRODUCT", entityId: product?.id, description: `Creó producto "${productData.name}"`, link: `/products/${product?.id}` });
-    return NextResponse.json(product && hideFactoryCost(product, session.user.role), { status: 201 });
+    return NextResponse.json(
+      product && withPrices(hideFactoryCost(product, session.user.role), (await getUsdRate())?.venta ?? null),
+      { status: 201 }
+    );
   } catch (error) {
     if ((error as { code?: string }).code === "P2002")
       return NextResponse.json({ error: "Ya existe un producto con ese SKU" }, { status: 409 });

@@ -49,7 +49,7 @@ export async function GET() {
 }
 
 const createSchema = z.object({
-  kind: z.enum(["COLLECTIONS", "LEAD_PRIORITIZER", "TEAM_SUPERVISOR"]),
+  kind: z.enum(["COLLECTIONS", "LEAD_PRIORITIZER", "TEAM_SUPERVISOR", "TENDER_SCOUT"]),
   name: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(5000),
   scheduleTime: z.string().refine(isValidTime, "Hora inválida").nullable(),

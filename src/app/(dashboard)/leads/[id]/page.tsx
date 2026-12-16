@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { RecordConversationButton } from "@/components/channels/record-conversation";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +25,9 @@ import {
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
 import { CallDialog } from "@/components/call-dialog";
+import { useAccion } from "@/hooks/use-accion";
 import { ContactadoModal } from "@/components/contactado-modal";
+import { WhatsappTemplateTags } from "@/components/whatsapp/contact/whatsapp-template-tags";
 import { UserSearchSelect } from "@/components/user-search-select";
 import { AR_PROVINCES, AR_CITIES } from "@/lib/argentina-geo";
 import { QUOTE_STATUS_COLORS, LEAD_ACTIVITY_COLORS } from "@/lib/design-tokens";
@@ -148,6 +151,9 @@ export default function LeadDetailPage() {
   const [users, setUsers] = useState<Array<{ id: string; name: string; email: string; role: string }>>([]);
   const [visitDialogOpen, setVisitDialogOpen] = useState(false);
   const [callDialogOpen, setCallDialogOpen] = useState(false);
+  // Desde la tarjeta del celular o el + de la barra de abajo (?accion=visita|llamada).
+  useAccion("visita", () => setVisitDialogOpen(true));
+  useAccion("llamada", () => setCallDialogOpen(true));
   const [contactadoOpen, setContactadoOpen] = useState(false);
 
   // Convert lead to client
@@ -595,6 +601,7 @@ export default function LeadDetailPage() {
         </div>
 
         <div className="flex gap-2 flex-wrap">
+          {!editMode && <RecordConversationButton recordType="CONTACT" recordId={lead.id} />}
           {editMode ? (
             <>
               <Button variant="outline" size="sm" onClick={() => { setEditMode(false); populateForm(lead); setError(""); }}>
@@ -990,6 +997,9 @@ export default function LeadDetailPage() {
                   )}
                 </div>
               </div>
+
+              {/* ── Etiquetas de WhatsApp: las plantillas que se le mandaron ── */}
+              <WhatsappTemplateTags contactId={leadId} />
 
               {/* ── Inteligencia del lead ── */}
               <div className="py-3 border-b">

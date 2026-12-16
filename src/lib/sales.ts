@@ -1,5 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { linkRollToSaleItem, releaseRollForSaleItem } from "@/lib/warranty";
+import { getSaleBalance, lockSale } from "@/lib/payments";
+import { toCents } from "@/lib/account-calc";
+import { cortarParaLinea } from "@/lib/rollo-cortes";
 
 type Tx = Prisma.TransactionClient;
 
@@ -45,6 +48,17 @@ export async function confirmSale(
 
   for (const item of sale.items) {
     const product = await tx.product.findUnique({ where: { id: item.productId } });
+    // Venta por metro: no mueve el stock de rollos cerrados (eso pasó al abrir
+    // el rollo). Se controla y se corta abajo, con los metros que le quedan.
+    if (product && item.meters) {
+      const largo = Number(product.length ?? 0);
+      await tx.saleItemCost.upsert({
+        where: { saleItemId: item.id },
+        create: { saleItemId: item.id, unitCost: costoDelCorte(product.cost, item.meters, largo) },
+        update: { unitCost: costoDelCorte(product.cost, item.meters, largo) },
+      });
+      continue;
+    }
     if (!product || product.stock < item.quantity) {
       throw new Error(`Stock insuficiente para ${product?.name ?? item.productId}`);
     }
@@ -78,10 +92,22 @@ export async function confirmSale(
 
   const sinRollo: string[] = [];
   for (const item of sale.items) {
+    if (item.meters && item.sourceRollId) {
+      await cortarParaLinea(tx, {
+        id: item.id,
+        productId: item.productId,
+        quantity: item.quantity,
+        meters: item.meters,
+        sourceRollId: item.sourceRollId,
+        warrantiesPerCut: item.warrantiesPerCut,
+      });
+      continue;
+    }
     const r = await linkRollToSaleItem(
       tx,
       item.id,
       item.productId,
+      item.quantity,
       item.productUnitId,
       sale.contactId
     );
@@ -90,7 +116,8 @@ export async function confirmSale(
         where: { id: item.productId },
         select: { name: true },
       });
-      sinRollo.push(producto?.name ?? item.productId);
+      const nombre = producto?.name ?? item.productId;
+      sinRollo.push(item.quantity > 1 ? `${nombre} (faltan ${r.faltan} de ${item.quantity})` : nombre);
     }
   }
 
@@ -98,11 +125,20 @@ export async function confirmSale(
   return { sinRollo };
 }
 
+/** El costo de un corte: la parte proporcional del costo del rollo. */
+function costoDelCorte(cost: unknown, meters: number, largo: number): number | null {
+  if (cost == null || !(largo > 0)) return null;
+  return Math.round(((Number(cost) * meters) / largo) * 100) / 100;
+}
+
 /**
  * Undoes confirmSale's stock/roll effects — used by CANCELLED and DELETE.
  * No-op if the sale never made it past PENDING: nothing was ever
  * decremented, so restoring it anyway would inflate stock that was never
  * actually removed.
+ *
+ * Blocks (returns ok:false) when the sale has money collected on it (payments
+ * minus cash refunds): see the comment inside.
  *
  * If the sale has an ACTIVE PaymentPlan: blocks (returns ok:false) when any
  * cuota already has a payment applied — that money needs to be sorted out
@@ -116,11 +152,26 @@ export async function restoreSaleStock(
   userId: string,
   reason: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  await lockSale(tx, saleId);
   const sale = await tx.sale.findUnique({
     where: { id: saleId },
     include: { items: true },
   });
   if (!sale) return { ok: true };
+
+  // Con plata cobrada no se anula ni se borra. La cuenta corriente ignora los
+  // pagos de una venta anulada, así que la plata desaparecía: el cliente pagó,
+  // y su extracto no mostraba ni deuda, ni saldo a favor, ni devolución. Y
+  // borrar la venta borraba los pagos sin dejar rastro. Primero hay que
+  // resolver esa plata a mano: devolverla (una devolución en efectivo) o, si el
+  // pago fue un error de carga, eliminarlo.
+  const balance = await getSaleBalance(saleId, tx);
+  if (balance && toCents(balance.netPaid) > 0) {
+    return {
+      ok: false,
+      error: `Esta venta tiene $${balance.netPaid.toLocaleString("es-AR")} cobrados. Antes de anularla o eliminarla, devolvé esa plata (devolución en efectivo) o eliminá los pagos si fueron un error de carga.`,
+    };
+  }
 
   const plan = await tx.paymentPlan.findUnique({
     where: { saleId },
@@ -141,7 +192,8 @@ export async function restoreSaleStock(
 
   for (const item of sale.items) {
     const product = await tx.product.findUnique({ where: { id: item.productId } });
-    if (!product) continue;
+    // Por metro: los cortes se borran abajo y los metros vuelven al rollo abierto.
+    if (!product || item.meters) continue;
     const stockBefore = product.stock;
     const stockAfter = stockBefore + item.quantity;
     await tx.product.update({ where: { id: item.productId }, data: { stock: stockAfter } });

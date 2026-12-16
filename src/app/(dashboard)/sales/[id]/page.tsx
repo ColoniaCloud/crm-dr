@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { RecordConversationButton } from "@/components/channels/record-conversation";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +20,7 @@ import PaymentPlanCard from "@/components/sales/payment-plan-card";
 import SaleReturnsCard from "@/components/sales/sale-returns-card";
 import { saleProgress, SALE_PROGRESS_LABEL, SALE_PROGRESS_BADGE_CLASS } from "@/lib/sale-progress";
 import { takeSaleFlash } from "@/lib/sale-flash";
+import { computeSaleRemaining, sumCreditedReturns } from "@/lib/account-calc";
 import {
   ChevronLeft, Trash2, AlertTriangle, User, Package,
   CreditCard, FileCheck, Receipt, Pencil, History, ShieldAlert, DollarSign, Plus,
@@ -36,10 +38,13 @@ interface SaleItem {
   /** Copia legible de la etiqueta al momento de vender. Null si no llevó. */
   discountTagLabel: string | null;
   product: { id: string; name: string; category: string | null; sku: string | null };
-  warrantyRoll: {
+  /** Un rollo por unidad vendida. */
+  /** Venta por metro: metros de cada corte. */
+  meters: number | null;
+  warrantyRolls: {
     fullRollCode: string;
-    installations: { activationToken: string; status: string }[];
-  } | null;
+    installations: { activationUrl: string; status: string }[];
+  }[];
 }
 
 interface Payment {
@@ -100,6 +105,8 @@ interface SaleDetail {
   createdAt: string;
   items: SaleItem[];
   payments: Payment[];
+  /** Las devoluciones a crédito bajan el saldo (ver computeSaleRemaining). */
+  returns?: { total: string; refund: string }[];
   remito: Remito | null;
 }
 
@@ -468,7 +475,11 @@ export default function SaleDetailPage() {
   const contactName = sale.contact.company || `${sale.contact.firstName} ${sale.contact.lastName}`.trim();
   const totalPaid = sale.payments.reduce((s, p) => s + parseFloat(p.amount), 0);
   const totalNum = parseFloat(sale.total);
-  const remaining = totalNum - totalPaid;
+  const remaining = computeSaleRemaining({
+    total: totalNum,
+    paid: totalPaid,
+    creditedReturns: sumCreditedReturns(sale.returns ?? []),
+  });
   const isPaid = remaining <= 0;
   const progress = saleProgress(sale.status, sale.remito);
 
@@ -494,6 +505,7 @@ export default function SaleDetailPage() {
           </Badge>
           <Badge variant="outline">{saleTypeLabel[sale.type] || sale.type}</Badge>
           {sale.requiresFactura && <Badge variant="outline">Factura</Badge>}
+          <RecordConversationButton recordType="SALE" recordId={sale.id} />
           {isAdmin && sale.status === "PENDING" && (
             <Button size="sm" onClick={() => changeSaleStatus("CONFIRMED")} disabled={statusActionLoading}>
               <CheckCircle2 className="h-4 w-4 mr-1" />
@@ -540,20 +552,20 @@ export default function SaleDetailPage() {
         </div>
       ))}
 
-      {sale.status !== "PENDING" && sale.items.some((i) => i.warrantyRoll?.installations.some((inst) => inst.status === "PENDING")) && (
+      {sale.status !== "PENDING" && sale.items.some((i) => i.warrantyRolls.some((r) => r.installations.some((inst) => inst.status === "PENDING"))) && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-green-600" />Garantías — links de activación</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {sale.items.map((item) => {
-              const pending = item.warrantyRoll?.installations.find((i) => i.status === "PENDING");
+            {sale.items.flatMap((item) => item.warrantyRolls.map((roll) => ({ item, roll }))).map(({ item, roll }) => {
+              const pending = roll.installations.find((i) => i.status === "PENDING");
               if (!pending) return null;
-              const url = `${window.location.origin}/garantia/${pending.activationToken}`;
+              const url = pending.activationUrl;
               return (
-                <div key={item.id} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
+                <div key={roll.fullRollCode} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
                   <div className="min-w-0">
-                    <p className="font-medium truncate">{item.product.name}</p>
+                    <p className="font-medium truncate">{item.product.name} <span className="font-normal text-muted-foreground">· {roll.fullRollCode}</span></p>
                     <p className="text-xs text-muted-foreground truncate">{url}</p>
                   </div>
                   <Button
@@ -562,12 +574,12 @@ export default function SaleDetailPage() {
                     className="shrink-0"
                     onClick={() => {
                       navigator.clipboard.writeText(url).catch(() => {});
-                      setCopiedToken(pending.activationToken);
+                      setCopiedToken(pending.activationUrl);
                       setTimeout(() => setCopiedToken(null), 2000);
                     }}
                   >
-                    {copiedToken === pending.activationToken ? <Check className="h-4 w-4 mr-1 text-green-600" /> : <Copy className="h-4 w-4 mr-1" />}
-                    {copiedToken === pending.activationToken ? "Copiado" : "Copiar link"}
+                    {copiedToken === pending.activationUrl ? <Check className="h-4 w-4 mr-1 text-green-600" /> : <Copy className="h-4 w-4 mr-1" />}
+                    {copiedToken === pending.activationUrl ? "Copiado" : "Copiar link"}
                   </Button>
                 </div>
               );
@@ -673,7 +685,31 @@ export default function SaleDetailPage() {
           <CardTitle className="flex items-center gap-2"><Package className="h-5 w-5" />Productos</CardTitle>
         </CardHeader>
         <CardContent>
-          <Table>
+          {/* En el celular, cada línea es un renglón: nombre arriba, la cuenta abajo. */}
+          <ul className="divide-y md:hidden">
+            {sale.items.map((item) => {
+              const desc = parseFloat(item.tagDiscount);
+              return (
+                <li key={item.id} className="py-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 text-sm font-medium">{item.product.name}{item.meters ? ` · ${item.meters} m` : ""}</p>
+                    <p className="shrink-0 text-sm font-medium">{formatCurrency(parseFloat(item.total) - desc)}</p>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                    <span>{item.quantity} × {formatCurrency(item.unitPrice)}</span>
+                    {item.product.sku && <span className="font-mono">{item.product.sku}</span>}
+                    {desc <= 0 && item.discountTagLabel && <span>{item.discountTagLabel}</span>}
+                    {desc > 0 && (
+                      <span className="text-primary">
+                        -{formatCurrency(item.tagDiscount)}{item.discountTagLabel ? ` · ${item.discountTagLabel}` : ""}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <Table className="hidden md:table">
             <TableHeader>
               <TableRow>
                 <TableHead>Producto</TableHead>
@@ -687,7 +723,7 @@ export default function SaleDetailPage() {
             <TableBody>
               {sale.items.map((item) => (
                 <TableRow key={item.id}>
-                  <TableCell className="font-medium">{item.product.name}</TableCell>
+                  <TableCell className="font-medium">{item.product.name}{item.meters ? ` · ${item.meters} m` : ""}</TableCell>
                   <TableCell className="text-muted-foreground font-mono text-xs">{item.product.sku || "-"}</TableCell>
                   <TableCell className="text-right">{item.quantity}</TableCell>
                   <TableCell className="text-right">{formatCurrency(item.unitPrice)}</TableCell>
@@ -706,7 +742,7 @@ export default function SaleDetailPage() {
                         )}
                       </span>
                     ) : (
-                      <span className="text-muted-foreground text-xs">—</span>
+                      <span className="text-muted-foreground text-xs">{item.discountTagLabel ?? "—"}</span>
                     )}
                   </TableCell>
                   <TableCell className="text-right font-medium">
@@ -797,7 +833,32 @@ export default function SaleDetailPage() {
         </CardHeader>
         <CardContent>
           {sale.payments.length > 0 ? (
-            <Table>
+            <>
+            <ul className="divide-y md:hidden">
+              {sale.payments.map((p) => (
+                <li key={p.id} className="flex items-start justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-green-600">{formatCurrency(p.amount)}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDate(p.paidAt)} · {p.method ? paymentMethodLabel[p.method] || p.method : "-"}
+                      {p.reference ? ` · ${p.reference}` : ""}
+                    </p>
+                    {p.notes && <p className="truncate text-xs text-muted-foreground">{p.notes}</p>}
+                  </div>
+                  {isSuperAdmin && (
+                    <div className="-my-1 flex shrink-0">
+                      <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" aria-label="Editar pago" onClick={() => openEditPayment(p)}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" aria-label="Eliminar pago" onClick={() => { setDeletePayment(p); setDeletePaymentError(""); }}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <Table className="hidden md:table">
               <TableHeader>
                 <TableRow>
                   <TableHead>Fecha</TableHead>
@@ -844,6 +905,7 @@ export default function SaleDetailPage() {
                 ))}
               </TableBody>
             </Table>
+            </>
           ) : (
             <p className="text-sm text-muted-foreground">No hay pagos registrados para esta venta.</p>
           )}

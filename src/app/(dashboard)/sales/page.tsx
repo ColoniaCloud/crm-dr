@@ -14,11 +14,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { formatDate } from "@/lib/utils";
 import { useCurrency } from "@/contexts/currency-context";
-import { Plus, Trash2, AlertTriangle, Send, ChevronRight, CreditCard, Tag, Pencil, PackageCheck, CheckCircle2, Save } from "@/components/icons";
+import { round2 } from "@/lib/pricing";
+import { Plus, Trash2, AlertTriangle, Send, ChevronRight, CreditCard, Tag, PackageCheck, CheckCircle2, Save } from "@/components/icons";
 import { ContactSearchSelect, ProductSearchSelect } from "@/components/contact-search-select";
 import { buildInstallmentSchedule, PLAN_FREQUENCY_LABEL, type PlanFrequency } from "@/lib/account-calc";
-import { calcItemTagDiscount, describeTag, splitDiscount } from "@/lib/discount-tag-calc";
-import { DiscountTagDialog, type TagEditable } from "@/components/sales/discount-tag-dialog";
+import { calcItemTagDiscount, describeTag, resumenDescuentos, splitDiscount, tagOverPromo } from "@/lib/discount-tag-calc";
 import {
   saleProgress, SALE_PROGRESS_LABEL, SALE_PROGRESS_BADGE_CLASS, SALE_PROGRESS_ORDER, type SaleProgress,
 } from "@/lib/sale-progress";
@@ -47,13 +47,16 @@ interface Sale {
   remito: { signedAt: string | null } | null;
 }
 
-interface Product { id: string; name: string; price: string; stock: number; }
+/** `price`: pesos por unidad, IVA incluido, al dólar del día (src/lib/pricing.ts). */
+/** `meterPrice`: pesos por metro lineal; null = no se vende por metro. */
+interface Product { id: string; name: string; price: number | null; meterPrice?: number | null; listPriceUsd: number | null; promoPriceUsd: number | null; stock: number; }
 interface ContactDiscountTag { id: string; code: string; name: string; type: string; value: string; active: boolean; }
 /** Una etiqueta tal como la devuelven /api/discount-tags y product-tags (value numerico). */
 interface DiscountTagInfo {
   id: string; code: string; name: string; type: string; value: number; active?: boolean;
-  /** Cuanta gente usa esta etiqueta. Lo necesita el dialogo para avisar al editar. */
-  _count?: { contacts: number; contactProductDiscounts: number };
+  /** Con número es un escalafón; null, una etiqueta de antes de los escalafones. */
+  level: number | null;
+  label?: string | null;
 }
 interface Contact { id: string; firstName: string; lastName: string; company: string | null; cuit?: string | null; type: string; discountTag?: ContactDiscountTag | null; }
 
@@ -78,11 +81,6 @@ function SalesPage() {
   const preselectedUnitCode = searchParams.get("code") || "";
   const userRole = (session?.user?.role as string) || "OPERATOR";
   const isAdminUser = userRole === "ADMIN" || userRole === "SUPERADMIN";
-  // Crear y editar etiquetas de descuento es ADMIN+, igual que la API: el
-  // descuento se pacta mientras se vende, y mandar a quien vende a Configuracion
-  // para cargarlo le hace perder el carrito. Borrarlas sigue siendo SUPERADMIN,
-  // desde /settings, porque eso las saca de todos los contactos que las tenian.
-  const puedeEditarEtiquetas = isAdminUser;
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -106,6 +104,14 @@ function SalesPage() {
        * cambió a mano y el servidor lo registra como override.
        */
       discountTagId?: string | null;
+      /**
+       * Venta por metro: metros de cada corte, el rollo abierto del que salen y
+       * las garantías de cada corte. `quantity` pasa a ser la cantidad de cortes
+       * y `unitPrice` el precio de un corte.
+       */
+      meters?: number;
+      sourceRollId?: string;
+      warrantiesPerCut?: number;
     }>,
     discount: 0, notes: "", requiresFactura: false,
     buildPlan: false,
@@ -123,17 +129,11 @@ function SalesPage() {
    * servidor guardaría otro.
    */
   const [productTags, setProductTags] = useState<Record<string, DiscountTagInfo | null>>({});
+  /** Rollos abiertos por producto, para las líneas por metro. */
+  const [openRolls, setOpenRolls] = useState<Record<string, { id: string; fullRollCode: string; quedanM: number }[]>>({});
   const [tagsLoading, setTagsLoading] = useState(false);
-  /** Todas las etiquetas activas, para el dropdown de cada linea. */
+  /** Los escalafones activos, para el dropdown de cada linea. */
   const [allTags, setAllTags] = useState<DiscountTagInfo[]>([]);
-  /**
-   * El dialogo de crear/editar etiqueta, y sobre que linea se abrio.
-   *
-   * `linea` sirve para dejar seleccionada la etiqueta recien creada en el item
-   * desde el que se la creo: crearla y despues tener que buscarla en el
-   * desplegable es la mitad del trabajo hecho.
-   */
-  const [tagDialog, setTagDialog] = useState<{ linea: number; tag: TagEditable | null } | null>(null);
   const [creating, setCreating] = useState(false);
   /**
    * La acción con la que se intentó crear la venta. La necesita el reintento
@@ -195,28 +195,11 @@ function SalesPage() {
       ...f,
       items: f.items.map((item, idx) =>
         idx === 0 && item.productUnitId === preselectedUnitId
-          ? { ...item, unitPrice: parseFloat(p.price) }
+          ? { ...item, unitPrice: p.price ?? 0 }
           : item
       ),
     }));
   }, [products, preselectedProductId, preselectedUnitId]);
-
-  /**
-   * Las etiquetas pactadas del contacto, sin tocar el formulario.
-   *
-   * Distinta del efecto de abajo a proposito: aquel corre al CAMBIAR de contacto
-   * y ademas limpia los overrides, porque un override pensado para un cliente no
-   * vale para otro. Esta solo refresca los valores — se usa despues de editar una
-   * etiqueta, donde el contacto es el mismo y lo elegido sigue valiendo.
-   */
-  async function refreshProductTags(contactId: string) {
-    try {
-      const r = await fetch(`/api/clients/${contactId}/product-tags`);
-      if (r.ok) setProductTags((await r.json()).tags ?? {});
-    } catch {
-      /* se deja lo que habia: el servidor manda igual al crear la venta */
-    }
-  }
 
   async function fetchTags() {
     try {
@@ -224,7 +207,7 @@ function SalesPage() {
       const d = res.ok ? await res.json() : [];
       setAllTags(
         (Array.isArray(d) ? d : [])
-          .filter((t: DiscountTagInfo) => t.active !== false)
+          .filter((t: DiscountTagInfo) => t.active !== false && t.level !== null)
           .map((t: DiscountTagInfo) => ({ ...t, value: Number(t.value) }))
       );
     } catch {
@@ -286,11 +269,19 @@ function SalesPage() {
   const lineTags = useMemo(
     () =>
       form.items.map((item) => {
-        if (item.discountTagId === undefined) return productTags[item.productId] ?? null;
-        if (item.discountTagId === null) return null;
-        return allTags.find((t) => t.id === item.discountTagId) ?? null;
+        // Por metro no se aplican escalafones (lo mismo hace el servidor).
+        if (item.discountTagId === null || item.meters) return null;
+        const tag =
+          item.discountTagId === undefined
+            ? productTags[item.productId]
+            : allTags.find((t) => t.id === item.discountTagId);
+        if (!tag) return null;
+        // Al precio promocional el escalafón no se acumula (lo mismo que hace el
+        // servidor). Si el precio se retocó a mano, ya no es el promocional.
+        const product = products.find((x) => x.id === item.productId);
+        return product && product.price === item.unitPrice ? tagOverPromo(tag, product) : tag;
       }),
-    [form.items, productTags, allTags]
+    [form.items, productTags, allTags, products]
   );
 
   /**
@@ -311,9 +302,12 @@ function SalesPage() {
     const subtotal = form.items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const tagTotal = perLine.reduce((s, l) => s + l.tagDiscount, 0);
     const split = splitDiscount(tagTotal, form.discount, subtotal);
-    // Sin IVA encima, igual que el servidor: el precio de lista ya lo incluye.
-    return { subtotal, perLine, ...split, tax: 0, total: subtotal - split.discount };
+    // Igual que el servidor: el precio ya incluye el IVA, no se suma nada.
+    return { subtotal, perLine, ...split, total: round2(subtotal - split.discount) };
   }, [form.items, form.discount, lineTags]);
+
+  /** El escalafón que el cliente elegido tiene en su ficha. */
+  const tierDelCliente = Object.values(productTags).find((t) => t?.level != null) ?? null;
 
   const visibleSales = useMemo(
     () =>
@@ -337,7 +331,7 @@ function SalesPage() {
     (items[idx] as Record<string, string | number>)[field] = value;
     if (field === "productId") {
       const p = products.find((p) => p.id === value);
-      if (p) items[idx].unitPrice = parseFloat(p.price);
+      if (p) items[idx].unitPrice = p.price ?? 0;
       // Changing the product means this row no longer represents the
       // specific rollo it was preloaded with.
       delete items[idx].productUnitId;
@@ -345,9 +339,39 @@ function SalesPage() {
       // cambiar el producto de una línea le dejaba puesta una etiqueta que no
       // tenía nada que ver con lo pactado para el producto nuevo.
       delete items[idx].discountTagId;
+      delete items[idx].meters;
+      delete items[idx].sourceRollId;
+      delete items[idx].warrantiesPerCut;
+    }
+    if (field === "meters") {
+      const p = products.find((p) => p.id === items[idx].productId);
+      items[idx].unitPrice = (p?.meterPrice ?? 0) * Number(value);
     }
     setForm({ ...form, items });
   }
+
+  /** Pasa una línea a «por metro» (o la vuelve a rollo entero). */
+  async function setPorMetro(idx: number, porMetro: boolean) {
+    const item = form.items[idx];
+    const p = products.find((p) => p.id === item.productId);
+    // Se arma la línea de nuevo, sin los campos de la otra modalidad.
+    const { meters: _m, sourceRollId: _r, warrantiesPerCut: _w, productUnitId: _u, discountTagId: _d, ...base } = item;
+    void _m; void _r; void _w; void _u; void _d;
+    let nueva: typeof item;
+    if (!porMetro || !p?.meterPrice) {
+      nueva = { ...base, unitPrice: p?.price ?? 0 };
+    } else {
+      let rollos = openRolls[item.productId];
+      if (!rollos) {
+        const res = await fetch(`/api/products/${item.productId}/open-rolls`);
+        rollos = res.ok ? (await res.json()).abiertos : [];
+        setOpenRolls((o) => ({ ...o, [item.productId]: rollos! }));
+      }
+      nueva = { ...base, meters: 1, sourceRollId: rollos[0]?.id ?? "", warrantiesPerCut: 1, unitPrice: p.meterPrice };
+    }
+    setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === idx ? nueva : it)) }));
+  }
+
 
   async function handleCreate(action: CreateAction) {
     if (creating) return;
@@ -619,6 +643,12 @@ function SalesPage() {
 
             <div>
               <Label>Productos</Label>
+              {tierDelCliente && (
+                <p className="mt-1 flex items-center gap-1 text-sm font-medium text-primary">
+                  <Tag className="h-3.5 w-3.5" />
+                  {describeTag(tierDelCliente)}: se aplica solo a cada producto.
+                </p>
+              )}
               {form.items.map((item, idx) => (
                 <div key={idx} className="mt-2">
                   {item.productUnitId && (
@@ -635,19 +665,65 @@ function SalesPage() {
                       showPrice={false}
                       className="flex-1"
                     />
-                    <Input type="number" className="w-20" value={item.quantity} disabled={!!item.productUnitId} onChange={(e) => updateItem(idx, "quantity", Math.max(1, parseInt(e.target.value) || 1))} min={1} />
+                    <Input type="number" className="w-20" aria-label={item.meters ? "Cantidad de cortes" : "Cantidad"} value={item.quantity} disabled={!!item.productUnitId} onChange={(e) => updateItem(idx, "quantity", Math.max(1, parseInt(e.target.value) || 1))} min={1} />
                     <Input type="number" className="w-28" value={item.unitPrice} onChange={(e) => updateItem(idx, "unitPrice", parseFloat(e.target.value) || 0)} />
                     <span className="flex items-center w-28 text-sm">{formatCurrency(item.quantity * item.unitPrice)}</span>
                     {form.items.length > 1 && <Button variant="ghost" size="icon" aria-label="Eliminar item" onClick={() => setForm({ ...form, items: form.items.filter((_, i) => i !== idx) })}><Trash2 className="h-4 w-4" /></Button>}
                   </div>
+                  {(() => {
+                    const p = products.find((x) => x.id === item.productId);
+                    if (!p?.meterPrice || item.productUnitId) return null;
+                    const rollos = openRolls[item.productId] ?? [];
+                    const rollo = rollos.find((r) => r.id === item.sourceRollId);
+                    const pedidos = (item.meters ?? 0) * item.quantity;
+                    return (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 pl-1 text-xs">
+                        <label className="flex items-center gap-1.5">
+                          <input type="checkbox" className="h-4 w-4" checked={!!item.meters} onChange={(e) => setPorMetro(idx, e.target.checked)} />
+                          Por metro ({formatCurrency(p.meterPrice)} el metro)
+                        </label>
+                        {item.meters !== undefined && (
+                          rollos.length === 0 ? (
+                            <span className="text-destructive">No hay rollos abiertos: abrí uno en la ficha del producto.</span>
+                          ) : (
+                            <>
+                              <select
+                                aria-label="Rollo del que se corta"
+                                className="h-7 rounded-md border border-border bg-background px-2"
+                                value={item.sourceRollId ?? ""}
+                                onChange={(e) => updateItem(idx, "sourceRollId", e.target.value)}
+                              >
+                                {rollos.map((r) => (
+                                  <option key={r.id} value={r.id}>{r.fullRollCode} · quedan {r.quedanM} m</option>
+                                ))}
+                              </select>
+                              <label className="flex items-center gap-1">
+                                <Input type="number" min={1} step={1} className="h-7 w-16" aria-label="Metros por corte" value={item.meters}
+                                  onChange={(e) => updateItem(idx, "meters", Math.max(1, parseInt(e.target.value) || 1))} />
+                                m por corte
+                              </label>
+                              <label className="flex items-center gap-1">
+                                <Input type="number" min={1} max={50} step={1} className="h-7 w-14" aria-label="Garantías por corte" value={item.warrantiesPerCut ?? 1}
+                                  onChange={(e) => updateItem(idx, "warrantiesPerCut", Math.max(1, parseInt(e.target.value) || 1))} />
+                                garantía(s) por corte
+                              </label>
+                              {rollo && pedidos > rollo.quedanM && (
+                                <span className="text-destructive">Pedís {pedidos} m y al rollo le quedan {rollo.quedanM} m.</span>
+                              )}
+                            </>
+                          )
+                        )}
+                      </div>
+                    );
+                  })()}
                   {/* El descuento de esta linea.
                       Viene PRECARGADO con lo pactado para este producto y este
                       cliente: el operador no tiene que acordarse del acuerdo, y
                       olvidarlo (el cliente paga de mas) o aplicarlo donde no
                       corresponde (margen regalado) deja de ser posible por descuido.
                       Cambiarlo sigue estando permitido —es ADMIN+ quien llega a este
-                      formulario— y el servidor lo registra como override. */}
-                  <div className="mt-1 flex items-center gap-2 pl-1">
+                      formulario— y queda anotado en el registro de actividad. */}
+                  <div className={`mt-1 flex items-center gap-2 pl-1 ${item.meters ? "hidden" : ""}`}>
                     <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     <select
                       aria-label={`Descuento del item ${idx + 1}`}
@@ -670,14 +746,21 @@ function SalesPage() {
                       }}
                     >
                       <option value="">Sin descuento</option>
-                      {allTags.map((t) => (
-                        <option key={t.id} value={t.id}>{describeTag(t)}</option>
-                      ))}
+                      {/* Un acuerdo viejo por producto puede no ser un escalafón. */}
+                      {[productTags[item.productId], ...allTags]
+                        .filter((t, i, todas) => t && todas.findIndex((x) => x?.id === t.id) === i)
+                        .map((t) => (
+                          <option key={t!.id} value={t!.id}>{describeTag(t!)}</option>
+                        ))}
                     </select>
                     {totals.perLine[idx]?.tagDiscount > 0 && (
                       <span className="text-xs font-medium text-primary">
                         −{formatCurrency(totals.perLine[idx].tagDiscount)}
                       </span>
+                    )}
+                    {/* Con promoción, el descuento no es el porcentaje pelado: se explica. */}
+                    {lineTags[idx]?.label && (
+                      <span className="text-xs text-muted-foreground">{lineTags[idx]!.label}</span>
                     )}
                     {item.discountTagId !== undefined && (
                       <span className="text-xs text-amber-600">
@@ -687,44 +770,6 @@ function SalesPage() {
                           : "sin descuento"}
                         )
                       </span>
-                    )}
-                    {/* ADMIN+ , igual que la API. Un OPERATOR no llega a este
-                        formulario: POST /api/sales ya es ADMIN+. */}
-                    {puedeEditarEtiquetas && (
-                      <>
-                        <Button
-                          type="button" variant="ghost" size="sm"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => setTagDialog({ linea: idx, tag: null })}
-                        >
-                          <Plus className="mr-1 h-3 w-3" />Crear descuento nuevo
-                        </Button>
-                        {/* Solo con una etiqueta efectivamente puesta en la linea:
-                            "editar este descuento" sin descuento no significa nada. */}
-                        {lineTags[idx] && (
-                          <Button
-                            type="button" variant="ghost" size="sm"
-                            className="h-7 px-2 text-xs"
-                            onClick={() => {
-                              const t = allTags.find((x) => x.id === lineTags[idx]!.id);
-                              setTagDialog({
-                                linea: idx,
-                                tag: {
-                                  id: lineTags[idx]!.id,
-                                  code: lineTags[idx]!.code,
-                                  name: lineTags[idx]!.name,
-                                  type: lineTags[idx]!.type,
-                                  value: Number(lineTags[idx]!.value),
-                                  usoContactos: t?._count?.contacts ?? 0,
-                                  usoAcuerdos: t?._count?.contactProductDiscounts ?? 0,
-                                },
-                              });
-                            }}
-                          >
-                            <Pencil className="mr-1 h-3 w-3" />Editar este descuento
-                          </Button>
-                        )}
-                      </>
                     )}
                   </div>
                 </div>
@@ -741,9 +786,7 @@ function SalesPage() {
                 {totals.tagDiscount > 0 && (
                   <p className="text-sm font-medium text-primary flex items-center gap-1">
                     <Tag className="h-3.5 w-3.5" />
-                    {/* Sin nombrar una etiqueta: la venta puede llevar varias, una
-                        por item. El detalle esta arriba, linea por linea. */}
-                    Descuentos por ítem: −{formatCurrency(totals.tagDiscount)}
+                    {resumenDescuentos(totals.perLine)}: −{formatCurrency(totals.tagDiscount)}
                   </p>
                 )}
                 {totals.manualDiscount > 0 && (
@@ -771,8 +814,8 @@ function SalesPage() {
             <div className="flex items-center gap-2 rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {form.requiresFactura
-                ? "Los precios de lista ya incluyen el IVA (21%), así que el total no cambia. Al confirmar la venta le llega el aviso a quien factura."
-                : "Los precios expresados en la lista incluyen el IVA (21%)."}
+                ? "El total no cambia: los precios ya incluyen el IVA. Al confirmar la venta le llega el aviso a quien factura."
+                : "Precios de lista en pesos al dólar Banco Nación de hoy, con el IVA incluido."}
             </div>
             {/* Qué pasa con la venta además de crearla. Todo se resuelve en el
                 mismo request (ver `action` en POST /api/sales). */}
@@ -876,33 +919,6 @@ function SalesPage() {
           )}
         </CardContent>
       </Card>
-
-      <DiscountTagDialog
-        open={tagDialog !== null}
-        onOpenChange={(v) => !v && setTagDialog(null)}
-        tag={tagDialog?.tag ?? null}
-        onSaved={async (tagId) => {
-          const linea = tagDialog?.linea;
-          const creada = tagDialog?.tag === null;
-          // Las dos listas, porque una linea puede tomar su etiqueta de
-          // cualquiera: `allTags` alimenta el desplegable y los overrides;
-          // `productTags`, lo pactado. Refrescar solo una deja la vista previa
-          // mostrando el valor viejo en las lineas que vienen del acuerdo.
-          await Promise.all([
-            fetchTags(),
-            form.contactId ? refreshProductTags(form.contactId) : Promise.resolve(),
-          ]);
-          // Una etiqueta recien creada queda puesta en la linea desde la que se
-          // la creo. Editar una existente NO toca la seleccion: ya estaba puesta.
-          if (creada && linea !== undefined && tagId) {
-            setForm((f) => ({
-              ...f,
-              items: f.items.map((it, i) => (i === linea ? { ...it, discountTagId: tagId } : it)),
-            }));
-          }
-          setTagDialog(null);
-        }}
-      />
 
       <Dialog open={stockPrompt !== null} onOpenChange={(o) => !o && setStockPrompt(null)}>
         <DialogContent>

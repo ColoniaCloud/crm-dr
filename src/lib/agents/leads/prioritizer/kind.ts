@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { monthSpendUsd } from "@/lib/agents/budget";
+import { audienceSeesAgentSpend } from "@/lib/agents/access";
 import { formatLocalDate, formatLocalDateTime } from "@/lib/agents/schedule";
 import { ZONE_OPTIONS, zoneKey, zoneLabel } from "@/lib/agents/leads/geo";
 import {
@@ -113,8 +114,9 @@ async function runTool(name: string, input: Record<string, unknown>, ctx: ToolCo
         estado: agent.status,
         horario: agent.scheduleTime ? `${agent.scheduleTime} (días ${agent.scheduleDays})` : "sin horario, solo manual",
         proxima_ronda: agent.nextRunAt ? `${formatLocalDateTime(agent.nextRunAt)} (hora de Buenos Aires)` : null,
-        gasto_mes_usd: Number(gasto.toFixed(4)),
-        tope_mes_usd: Number(agent.monthlyBudgetUsd),
+        ...(audienceSeesAgentSpend(ctx.audienceRole)
+          ? { gasto_mes_usd: Number(gasto.toFixed(4)), tope_mes_usd: Number(agent.monthlyBudgetUsd) }
+          : {}),
         vendedores: config.sellers.map((s) => ({
           nombre: nombre.get(s.userId) ?? "(usuario borrado)",
           activo: s.active,
@@ -246,6 +248,8 @@ export const prioritizerKind: AgentKindImpl = {
   defaultConfig: defaultPrioritizerConfig,
   readConfig: readPrioritizerConfig,
   hasApprovals: false,
+  // Leads y visitas: lo ve todo el equipo.
+  noticeMinRole: "OPERATOR",
   role: "el agente que prioriza leads en el CRM de Kristall Film (láminas de polarizado). Todos los días ordenás los leads sin contactar por sector y zona, repartís los que no tienen vendedor y le armás a cada vendedor su lista del día como tareas, con por qué y qué decirle. No le escribís a ningún lead: el contacto lo hace el vendedor.",
   rules: [
     "No tenés acceso a teléfonos ni emails de los leads: los ve el vendedor en su tarea y en su mail. Si te los piden, explicalo.",

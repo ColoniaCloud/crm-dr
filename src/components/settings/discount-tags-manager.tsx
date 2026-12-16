@@ -5,303 +5,259 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Plus, Trash2 } from "@/components/icons";
+import { formatPct } from "@/lib/discount-tag-calc";
 
-interface DiscountTag {
+interface Tier {
   id: string;
-  code: string;
   name: string;
-  type: "PERCENTAGE" | "FIXED";
   value: string;
   active: boolean;
+  level: number | null;
+  operatorCanAssign: boolean;
   _count: { contacts: number };
 }
 
-function describe(t: { type: string; value: string }) {
-  const v = Number(t.value);
-  return t.type === "FIXED" ? `$${v.toLocaleString("es-AR")}` : `${v}%`;
+interface Draft { level: string; name: string; value: string; operatorCanAssign: boolean }
+
+const VACIO: Draft = { level: "", name: "", value: "", operatorCanAssign: false };
+
+const SUGERIDOS = [
+  { level: 1, name: "Bronce", value: 5, operatorCanAssign: true },
+  { level: 2, name: "Plata", value: 10, operatorCanAssign: true },
+  { level: 3, name: "Oro", value: 15, operatorCanAssign: false },
+  { level: 4, name: "Platino", value: 20, operatorCanAssign: false },
+];
+
+const toDraft = (t: Tier): Draft => ({
+  level: String(t.level ?? ""),
+  name: t.name,
+  value: String(Number(t.value)),
+  operatorCanAssign: t.operatorCanAssign,
+});
+
+/** El código interno sale del nombre, y es único. */
+const codeFrom = (name: string) => name.trim().toUpperCase().slice(0, 20);
+
+/** Los valores del formulario listos para la API, o el motivo por el que no sirven. */
+function parseDraft(d: Draft) {
+  const level = Number(d.level);
+  const value = Number(d.value.replace(",", "."));
+  if (!d.name.trim()) return { error: "Falta el nombre del escalafón" };
+  if (!Number.isInteger(level) || level < 1 || level > 99) return { error: "El orden tiene que ser un número entero desde 1" };
+  if (!Number.isFinite(value) || value <= 0 || value > 100) return { error: "El descuento tiene que ser mayor a 0 y hasta 100%" };
+  return { data: { level, name: d.name.trim(), code: codeFrom(d.name), value, operatorCanAssign: d.operatorCanAssign } };
+}
+
+async function send(url: string, method: string, body?: unknown) {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "No se pudo guardar");
+}
+
+function DraftFields({ draft, onChange, id }: { draft: Draft; onChange: (d: Draft) => void; id: string }) {
+  return (
+    <>
+      <Input aria-label="Orden" inputMode="numeric" placeholder="Orden" className="w-20" value={draft.level} onChange={(e) => onChange({ ...draft, level: e.target.value })} />
+      <Input aria-label="Nombre" placeholder="Nombre (ej. Oro)" maxLength={20} className="min-w-[8rem] flex-1" value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
+      <div className="flex items-center gap-1">
+        <Input aria-label="Descuento en porcentaje" inputMode="decimal" placeholder="15" className="w-20" value={draft.value} onChange={(e) => onChange({ ...draft, value: e.target.value })} />
+        <span className="text-sm text-muted-foreground">%</span>
+      </div>
+      <label htmlFor={`op-${id}`} className="flex items-center gap-2 text-sm">
+        <input id={`op-${id}`} type="checkbox" className="h-4 w-4" checked={draft.operatorCanAssign} onChange={(e) => onChange({ ...draft, operatorCanAssign: e.target.checked })} />
+        Lo asigna un operador
+      </label>
+    </>
+  );
 }
 
 /**
- * Etiquetas de descuento (/settings, SUPERADMIN).
+ * Escalafones de descuento (/settings, SUPERADMIN).
  *
- * Hermana de CreditTiersManager, con dos diferencias que vienen de qué hace
- * cada cosa:
- *
- *  - Acá se listan también las desactivadas, porque desactivar es la forma
- *    prevista de jubilar una etiqueta sin repreciar a nadie de golpe, y hay que
- *    poder volver a prenderla.
- *  - Acá sí se puede borrar. Borrar desasigna la etiqueta de todos los
- *    contactos que la tienen, así que esta pantalla pregunta primero con el
- *    número de clientes en la mano. La API además rechaza el borrado sin
- *    `?force=true` cuando hay contactos asignados, para que una llamada suelta
- *    no repricie a nadie de casualidad.
- *
- * Editar el valor no toca las ventas ya hechas: el descuento se calcula al crear
- * cada venta y queda escrito ahí.
+ * Son las etiquetas de descuento con `level`. Las de antes de diciembre 2026 no
+ * se listan: ya no se asignan y quedan solo para que las ventas viejas expliquen
+ * su precio. Editar un porcentaje no toca las ventas ya hechas.
  */
 export function DiscountTagsManager() {
-  const [tags, setTags] = useState<DiscountTag[]>([]);
+  const [tiers, setTiers] = useState<Tier[]>([]);
   const [loading, setLoading] = useState(true);
-  const [edits, setEdits] = useState<Record<string, { code: string; name: string; type: string; value: string }>>({});
-  const [saving, setSaving] = useState<string | null>(null);
-
-  const [newCode, setNewCode] = useState("");
-  const [newName, setNewName] = useState("");
-  const [newType, setNewType] = useState<"PERCENTAGE" | "FIXED">("PERCENTAGE");
-  const [newValue, setNewValue] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [edits, setEdits] = useState<Record<string, Draft>>({});
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [nuevo, setNuevo] = useState<Draft>(VACIO);
+  const [pendingDelete, setPendingDelete] = useState<Tier | null>(null);
+  const [limit, setLimit] = useState("");
+  const [savedLimit, setSavedLimit] = useState("");
 
-  // Borrado: la etiqueta a confirmar y a cuántos contactos les saca el descuento.
-  const [pendingDelete, setPendingDelete] = useState<{ tag: DiscountTag; contacts: number } | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const fetchTags = async () => {
-    setLoading(true);
-    const res = await fetch("/api/discount-tags");
-    if (res.ok) setTags(await res.json());
-    setLoading(false);
-  };
-
-  useEffect(() => { fetchTags(); }, []);
-
-  function draft(t: DiscountTag) {
-    return edits[t.id] ?? { code: t.code, name: t.name, type: t.type, value: t.value };
+  async function load() {
+    try {
+      const [tags, lim] = await Promise.all([
+        fetch("/api/discount-tags").then((r) => (r.ok ? r.json() : [])),
+        fetch("/api/discount-tags/operator-limit").then((r) => (r.ok ? r.json() : null)),
+      ]);
+      setTiers((tags as Tier[]).filter((t) => t.level !== null));
+      if (lim) {
+        setLimit(String(lim.pct));
+        setSavedLimit(String(lim.pct));
+      }
+    } catch {
+      setError("No se pudieron cargar los escalafones");
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function isDirty(t: DiscountTag) {
-    const d = edits[t.id];
-    return !!d && (d.code !== t.code || d.name !== t.name || d.type !== t.type || d.value !== t.value);
-  }
+  useEffect(() => { load(); }, []);
 
-  async function patchTag(id: string, body: Record<string, unknown>, onOk?: () => void) {
-    setSaving(id);
+  /** Corre la acción, relee la lista y muestra el error si lo hubo. */
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/discount-tags/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "No se pudo guardar");
-      onOk?.();
-      fetchTags();
+      await fn();
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar");
-    } finally {
-      setSaving(null);
     }
+    await load();
+    setBusy(false);
   }
 
-  async function saveTag(t: DiscountTag) {
-    const d = draft(t);
-    const valueNum = parseFloat(d.value);
-    if (!d.code.trim() || !d.name.trim() || !Number.isFinite(valueNum) || valueNum <= 0) return;
-    await patchTag(
-      t.id,
-      { code: d.code.trim().toUpperCase(), name: d.name.trim(), type: d.type, value: valueNum },
-      () => setEdits((e) => { const n = { ...e }; delete n[t.id]; return n; })
-    );
+  function create() {
+    const { data, error: invalido } = parseDraft(nuevo);
+    if (!data) return setError(invalido ?? "");
+    run(async () => {
+      await send("/api/discount-tags", "POST", data);
+      setNuevo(VACIO);
+    });
   }
 
-  async function createTag() {
-    const valueNum = parseFloat(newValue);
-    if (!newCode.trim() || !newName.trim() || !Number.isFinite(valueNum) || valueNum <= 0) {
-      setError("Completá código, nombre y un valor válido");
-      return;
-    }
-    setCreating(true);
-    setError("");
-    try {
-      const res = await fetch("/api/discount-tags", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: newCode.trim().toUpperCase(), name: newName.trim(), type: newType, value: valueNum }),
-      });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "No se pudo crear la etiqueta");
-      setNewCode(""); setNewName(""); setNewValue(""); setNewType("PERCENTAGE");
-      fetchTags();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo crear la etiqueta");
-    } finally {
-      setCreating(false);
-    }
+  function save(t: Tier) {
+    const { data, error: invalido } = parseDraft(edits[t.id]);
+    if (!data) return setError(invalido ?? "");
+    run(async () => {
+      await send(`/api/discount-tags/${t.id}`, "PATCH", data);
+      setEdits((e) => { const n = { ...e }; delete n[t.id]; return n; });
+    });
   }
 
-  async function confirmDelete() {
-    if (!pendingDelete) return;
-    setDeleting(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/discount-tags/${pendingDelete.tag.id}?force=true`, { method: "DELETE" });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "No se pudo borrar la etiqueta");
-      setPendingDelete(null);
-      fetchTags();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo borrar la etiqueta");
-    } finally {
-      setDeleting(false);
-    }
+  function seed() {
+    run(async () => {
+      for (const s of SUGERIDOS) await send("/api/discount-tags", "POST", { ...s, code: codeFrom(s.name) });
+    });
   }
+
+  function saveLimit() {
+    const pct = Number(limit.replace(",", "."));
+    if (!limit.trim() || !Number.isFinite(pct) || pct < 0 || pct > 100) return setError("El tope tiene que estar entre 0 y 100%");
+    run(() => send("/api/discount-tags/operator-limit", "PUT", { pct }));
+  }
+
+  const enUso = pendingDelete?._count.contacts ?? 0;
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Etiquetas de descuento</CardTitle>
+        <CardTitle>Escalafones de descuento</CardTitle>
         <CardDescription>
-          Descuento pactado por cliente. Se aplica solo al crear una venta, sobre el precio de lista de los
-          productos. Cambiar el valor no toca las ventas ya hechas.
+          El descuento de cada cliente según su escalafón, que se elige en su ficha. Se aplica solo en las
+          ventas y presupuestos nuevos, y no se acumula con el precio promocional: se usa el que más le
+          convenga al cliente. No tiene relación con el escalafón de crédito.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          <Input placeholder="Código (ej. A)" value={newCode} onChange={(e) => setNewCode(e.target.value)} className="w-28" />
-          <Input placeholder="Nombre (ej. Mayorista)" value={newName} onChange={(e) => setNewName(e.target.value)} className="flex-1 min-w-[10rem]" />
-          <Select value={newType} onValueChange={(v) => setNewType(v as "PERCENTAGE" | "FIXED")}>
-            <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="PERCENTAGE">Porcentaje</SelectItem>
-              <SelectItem value="FIXED">Monto fijo</SelectItem>
-            </SelectContent>
-          </Select>
-          <Input
-            placeholder={newType === "PERCENTAGE" ? "Valor (%)" : "Valor ($)"}
-            type="number" min="0" step="0.01"
-            value={newValue} onChange={(e) => setNewValue(e.target.value)} className="w-36"
-          />
-          <Button onClick={createTag} disabled={creating}>
-            <Plus className="h-4 w-4 mr-2" />Agregar
-          </Button>
-        </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
 
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Código</TableHead>
-              <TableHead>Nombre</TableHead>
-              <TableHead>Tipo</TableHead>
-              <TableHead>Valor</TableHead>
-              <TableHead>Clientes</TableHead>
-              <TableHead></TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Cargando...</TableCell></TableRow>
-            ) : tags.length === 0 ? (
-              <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No hay etiquetas cargadas</TableCell></TableRow>
-            ) : (
-              tags.map((t) => {
-                const d = draft(t);
-                return (
-                  <TableRow key={t.id} className={t.active ? undefined : "opacity-60"}>
-                    <TableCell>
-                      <Input
-                        value={d.code}
-                        onChange={(e) => setEdits((ed) => ({ ...ed, [t.id]: { ...d, code: e.target.value } }))}
-                        className="h-8 w-24"
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <Input
-                        value={d.name}
-                        onChange={(e) => setEdits((ed) => ({ ...ed, [t.id]: { ...d, name: e.target.value } }))}
-                        className="h-8"
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <Select
-                        value={d.type}
-                        onValueChange={(v) => setEdits((ed) => ({ ...ed, [t.id]: { ...d, type: v } }))}
-                      >
-                        <SelectTrigger className="h-8 w-36"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="PERCENTAGE">Porcentaje</SelectItem>
-                          <SelectItem value="FIXED">Monto fijo</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Input
-                          type="number" min="0" step="0.01"
-                          value={d.value}
-                          onChange={(e) => setEdits((ed) => ({ ...ed, [t.id]: { ...d, value: e.target.value } }))}
-                          className="h-8 w-28"
-                        />
-                        <span className="text-xs text-muted-foreground">{d.type === "FIXED" ? "$" : "%"}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{t._count.contacts}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-2">
-                        {!t.active && <Badge variant="outline">Inactiva</Badge>}
-                        {isDirty(t) ? (
-                          <Button size="sm" onClick={() => saveTag(t)} disabled={saving === t.id}>
-                            {saving === t.id ? "Guardando..." : "Guardar"}
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm" variant="ghost"
-                            onClick={() => patchTag(t.id, { active: !t.active })}
-                            disabled={saving === t.id}
-                          >
-                            {t.active ? "Desactivar" : "Activar"}
-                          </Button>
-                        )}
-                        <Button
-                          size="icon" variant="ghost" aria-label={`Borrar etiqueta ${t.code}`}
-                          onClick={() => { setError(""); setPendingDelete({ tag: t, contacts: t._count.contacts }); }}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
+        {loading ? (
+          <p className="py-4 text-center text-sm text-muted-foreground">Cargando...</p>
+        ) : tiers.length === 0 ? (
+          <div className="rounded-md border border-dashed p-4 text-center text-sm">
+            <p className="text-muted-foreground">Todavía no hay escalafones cargados.</p>
+            <Button className="mt-3 h-auto whitespace-normal" variant="outline" onClick={seed} disabled={busy}>
+              Cargar los 4 sugeridos: {SUGERIDOS.map((s) => `${s.name} ${s.value}%`).join(", ")}
+            </Button>
+          </div>
+        ) : (
+          <ul className="divide-y">
+            {tiers.map((t) => {
+              const d = edits[t.id] ?? toDraft(t);
+              const dirty = JSON.stringify(d) !== JSON.stringify(toDraft(t));
+              return (
+                <li key={t.id} className={`flex flex-wrap items-center gap-x-3 gap-y-2 py-3 ${t.active ? "" : "opacity-60"}`}>
+                  <DraftFields id={t.id} draft={d} onChange={(n) => setEdits((e) => ({ ...e, [t.id]: n }))} />
+                  <span className="text-sm text-muted-foreground">
+                    {t._count.contacts} {t._count.contacts === 1 ? "cliente" : "clientes"}
+                  </span>
+                  <div className="ml-auto flex items-center gap-2">
+                    {!t.active && <Badge variant="outline">Desactivado</Badge>}
+                    {dirty ? (
+                      <Button size="sm" onClick={() => save(t)} disabled={busy}>Guardar</Button>
+                    ) : (
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(() => send(`/api/discount-tags/${t.id}`, "PATCH", { active: !t.active }))}>
+                        {t.active ? "Desactivar" : "Activar"}
+                      </Button>
+                    )}
+                    <Button size="icon" variant="ghost" aria-label={`Borrar el escalafón ${t.name}`} onClick={() => { setError(""); setPendingDelete(t); }}>
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-4">
+          <DraftFields id="nuevo" draft={nuevo} onChange={setNuevo} />
+          <Button onClick={create} disabled={busy}><Plus className="mr-2 h-4 w-4" />Agregar</Button>
+        </div>
 
         <p className="text-xs text-muted-foreground">
-          Desactivar una etiqueta deja de aplicar el descuento sin desasignarla: si se vuelve a activar, los
-          clientes que la tienen lo recuperan. Borrarla la saca de todos los clientes y ya no vuelve.
+          Cambiar un porcentaje vale para las próximas ventas; las ya hechas no se tocan. Los escalafones sin
+          el tilde «Lo asigna un operador» solo los puede poner o quitar un administrador.
         </p>
+
+        <div className="space-y-2 border-t pt-4">
+          <Label htmlFor="operatorLimit">Descuento a mano máximo de un operador en el POS</Label>
+          <div className="flex items-center gap-2">
+            <Input id="operatorLimit" inputMode="decimal" className="w-20" value={limit} onChange={(e) => setLimit(e.target.value)} />
+            <span className="text-sm text-muted-foreground">%</span>
+            {limit !== savedLimit && <Button size="sm" onClick={saveLimit} disabled={busy}>Guardar</Button>}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Se suma al escalafón del cliente. Con 0, el operador no puede descontar a mano. Los
+            administradores no tienen tope.
+          </p>
+        </div>
       </CardContent>
 
       <Dialog open={!!pendingDelete} onOpenChange={(o) => !o && setPendingDelete(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Borrar la etiqueta {pendingDelete?.tag.code}?</DialogTitle>
+            <DialogTitle>¿Borrar el escalafón {pendingDelete?.name}?</DialogTitle>
             <DialogDescription>
-              {pendingDelete && pendingDelete.contacts > 0 ? (
-                <>
-                  {pendingDelete.contacts}{" "}
-                  {pendingDelete.contacts === 1 ? "cliente tiene" : "clientes tienen"} esta etiqueta
-                  {pendingDelete.tag ? ` (${describe(pendingDelete.tag)})` : ""}. Si la borrás, en su próxima
-                  compra pagan precio de lista. Las ventas ya hechas no se tocan.
-                </>
-              ) : (
-                <>No hay clientes con esta etiqueta, así que borrarla no cambia ningún precio.</>
-              )}
+              {pendingDelete && enUso > 0
+                ? `${enUso === 1 ? "1 cliente lo tiene" : `${enUso} clientes lo tienen`} (${formatPct(Number(pendingDelete.value))}): en la próxima compra se paga precio de lista. Si solo querés dejar de usarlo, desactivalo y se conserva la asignación.`
+                : "Ningún cliente lo tiene, así que borrarlo no cambia ningún precio."}
             </DialogDescription>
           </DialogHeader>
-          {pendingDelete && pendingDelete.contacts > 0 && (
-            <p className="text-sm text-muted-foreground">
-              Si solo querés dejar de usarla, <strong>desactivala</strong> en vez de borrarla: se conserva la
-              asignación y se puede volver atrás.
-            </p>
-          )}
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setPendingDelete(null)} disabled={deleting}>Cancelar</Button>
-            <Button variant="destructive" onClick={confirmDelete} disabled={deleting}>
-              {deleting ? "Borrando..." : "Borrar etiqueta"}
+            <Button variant="ghost" onClick={() => setPendingDelete(null)} disabled={busy}>Cancelar</Button>
+            <Button
+              variant="destructive"
+              disabled={busy}
+              onClick={() => {
+                const t = pendingDelete!;
+                setPendingDelete(null);
+                run(() => send(`/api/discount-tags/${t.id}?force=true`, "DELETE"));
+              }}
+            >
+              Borrar escalafón
             </Button>
           </DialogFooter>
         </DialogContent>

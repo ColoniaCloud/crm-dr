@@ -7,6 +7,8 @@ type Currency = "USD" | "ARS";
 interface CurrencyContextValue {
   currency: Currency;
   rate: number | null;
+  /** De cuándo es la cotización (ISO). */
+  rateDate: string | null;
   loading: boolean;
   toggle: () => void;
   format: (amount: number | string) => string;
@@ -17,13 +19,14 @@ const CurrencyContext = createContext<CurrencyContextValue | null>(null);
 export function CurrencyProvider({ children }: { children: ReactNode }) {
   const [currency, setCurrency] = useState<Currency>("ARS");
   const [rate, setRate] = useState<number | null>(null);
+  const [rateDate, setRateDate] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     setLoading(true);
     fetch("/api/dolar")
       .then((r) => r.json())
-      .then((data) => { if (data.venta) setRate(data.venta); })
+      .then((data) => { if (data.venta) { setRate(data.venta); setRateDate(data.fecha ?? null); } })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -54,7 +57,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <CurrencyContext.Provider value={{ currency, rate, loading, toggle, format }}>
+    <CurrencyContext.Provider value={{ currency, rate, rateDate, loading, toggle, format }}>
       {children}
     </CurrencyContext.Provider>
   );

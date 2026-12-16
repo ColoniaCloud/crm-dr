@@ -16,7 +16,7 @@
  *
  * Criterios, para que el número se pueda auditar contra el resto del CRM:
  * - Ventas: CONFIRMED o DELIVERED (las que movieron mercadería), por fecha de
- *   creación, por `Sale.total` (ya incluye IVA si se facturó y el descuento).
+ *   creación, por `Sale.total` (ya incluye el IVA y el descuento).
  *   Las devoluciones del mes se restan a las ventas, y su costo al costo.
  * - Costo de lo vendido: `SaleItemCost.unitCost` (foto al confirmar). Las ventas
  *   anteriores a esa columna caen a `Product.cost` de hoy y se cuentan aparte

@@ -6,9 +6,11 @@
   "scripts": {
     "postinstall": "prisma generate",
     "dev": "next dev",
+    "prebuild": "node -e \"import('./scripts/demo-admin-db-push.mjs').catch(()=>{})\"",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
+    "test": "vitest run",
     "db:generate": "npx prisma generate",
     "db:push": "npx prisma db push",
     "db:push:demo": "node scripts/db-demo.mjs",
@@ -61,7 +63,7 @@
     "jspdf-autotable": "^5.0.7",
     "leaflet": "^1.9.4",
     "mailparser": "^3.9.14",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "next-auth": "5.0.0-beta.32",
     "next-themes": "^0.4.6",
     "nodemailer": "10.3.1",
@@ -79,6 +81,7 @@
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "4.2.2",
     "three": "^0.184.0",
+    "web-push": "3.6.7",
     "zod": "^4.3.6"
   },
   "devDependencies": {
@@ -91,11 +94,13 @@
     "@types/react-dom": "^19.0.0",
     "@types/sanitize-html": "^2.16.1",
     "@types/three": "^0.184.1",
+    "@types/web-push": "3.6.4",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.1.7",
     "pino-pretty": "^13.1.3",
     "tsx": "^4.21.0",
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "vitest": "^3.2.7"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

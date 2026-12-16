@@ -115,6 +115,9 @@ const PORTAL_ROLL_SELECT = {
   id: true,
   fullRollCode: true,
   status: true,
+  // El tope propio del rollo: lo traen los cortes de una venta por metro. Lo
+  // aplica conTopeDelRollo() antes de responder.
+  maxInstallations: true,
   lot: { select: { lotNumber: true } },
   product: {
     select: {
@@ -164,13 +167,36 @@ const PORTAL_ROLL_SELECT = {
   },
 } satisfies Prisma.WarrantyRollSelect;
 
+/**
+ * Un corte de una venta por metro tiene su propio tope de garantías, que pisa
+ * al del producto. kristall-web lo lee de `product.warrantyConfig.maxInstallations`
+ * (sección 4.2 de CLIENT_PORTAL_API.md), así que se le escribe ahí: el contrato
+ * no cambia y el portal no tuvo que enterarse de que existen los cortes.
+ */
+export function conTopeDelRollo<
+  T extends {
+    maxInstallations: number | null;
+    product: { warrantyConfig: { maxInstallations: number | null } | null };
+  },
+>(roll: T): T {
+  if (roll.maxInstallations == null || !roll.product.warrantyConfig) return roll;
+  return {
+    ...roll,
+    product: {
+      ...roll.product,
+      warrantyConfig: { ...roll.product.warrantyConfig, maxInstallations: roll.maxInstallations },
+    },
+  };
+}
+
 /** Warranty rolls owned by a CLIENT contact (sold to them via a completed Sale). */
 export async function getClientStock(contactId: string) {
-  return prisma.warrantyRoll.findMany({
+  const rolls = await prisma.warrantyRoll.findMany({
     where: { saleItem: { sale: { contactId } } },
     select: PORTAL_ROLL_SELECT,
     orderBy: { createdAt: "asc" },
   });
+  return rolls.map(conTopeDelRollo);
 }
 
 /**
@@ -222,7 +248,7 @@ export async function getResellerStock(contactId: string) {
     // lleva a "esta garantía ya fue activada" confunde más de lo que ayuda.
     const pendiente = roll.installations.find((i) => i.status === "PENDING");
     return {
-      ...roll,
+      ...conTopeDelRollo(roll),
       // Sin el token pelado en la respuesta: lo que la pantalla necesita es el
       // link, y dejar los dos invita a que alguien loguee el token.
       installations: roll.installations.map(({ activationToken: _t, ...i }) => i),

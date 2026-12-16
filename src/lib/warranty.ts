@@ -7,6 +7,7 @@ import { notifyAdmins } from "@/lib/notifications";
 import { workshopLogoPath } from "@/lib/workshop-logo";
 import { columnasObra, numeroOnull, recortarDireccion, type ColumnasObra, type DatosObra } from "@/lib/obra";
 import { formatM2, m2DelProducto, saldoDeRollo } from "@/lib/rollo-m2";
+import { portalBaseUrl } from "@/lib/portal-tokens";
 
 type Tx = Prisma.TransactionClient;
 
@@ -217,34 +218,77 @@ export async function getRollsWhere(where: Prisma.WarrantyRollWhereInput) {
   });
 }
 
+/** Link público de una garantía: siempre kristallfilm.com, nunca el CRM. */
+export function linkPublicoDeGarantia(activationToken: string): string {
+  return `${portalBaseUrl()}/garantia/${encodeURIComponent(activationToken)}`;
+}
+
+type RollTrace = NonNullable<Awaited<ReturnType<typeof getRollByCode>>>;
+
 /**
- * Links a WarrantyRoll to a SaleItem and creates one PENDING installation
- * slot on it. If the SaleItem already points at a specific traced unit
+ * Lo que una pantalla del CRM puede recibir de un rollo, según el rol.
+ *
+ * `ROLL_TRACE_INCLUDE` trae el `activationToken` —la capacidad completa sobre
+ * la garantía: activarla, cambiarle la contraseña, reclamar— y el mail, el
+ * teléfono, el DNI y la dirección de cada cliente final. Antes salía tal cual a
+ * cualquier usuario logueado, OPERATOR incluido.
+ *
+ * - **ADMIN+**: todo, pero el token viaja ya armado como `activationUrl` hacia
+ *   kristallfilm.com (el CRM no tiene página pública de garantía).
+ * - **OPERATOR**: sin token ni link, sin mail/teléfono/DNI y con la dirección
+ *   recortada. Conserva el nombre del titular, el estado y las fechas, que es
+ *   lo que necesita para atender una consulta.
+ */
+export function proyectarRollo(roll: RollTrace, esAdmin: boolean) {
+  return {
+    ...roll,
+    installations: roll.installations.map(({ activationToken, ...inst }) =>
+      esAdmin
+        ? { ...inst, activationUrl: linkPublicoDeGarantia(activationToken) }
+        : {
+            ...inst,
+            activationUrl: null,
+            clientEmail: null,
+            clientPhone: null,
+            clientDni: null,
+            siteAddress: recortarDireccion(inst.siteAddress),
+          }
+    ),
+  };
+}
+
+/**
+ * Links one WarrantyRoll per unit sold (`quantity`) to a SaleItem and creates
+ * one PENDING installation slot on each. If the SaleItem already points at a specific traced unit
  * (productUnitId), it must use THAT unit's roll — not a random one — so the
  * warranty system stays consistent with what was actually sold. Otherwise:
  * prefer a roll already consigned at the buyer's OWN Punto de Reventa (saves
  * the buyer a physical shipment — they already have it on their shelf), and
  * only fall back to general FIFO (oldest IN_STOCK roll for the product,
- * anywhere) if they don't have one sitting there. No-op if no matching roll
- * is available.
+ * anywhere) if they don't have one sitting there.
+ *
+ * Hasta diciembre 2026 asignaba UN rollo por línea, sea cual sea la cantidad:
+ * vender 10 dejaba 9 rollos figurando libres y al cliente viendo uno solo.
  */
 /**
- * Resultado de intentar asignarle un rollo de garantía a una línea de venta.
+ * Resultado de intentar asignarle los rollos de garantía a una línea de venta.
  *
  * `sin-rollos-libres` es el que importa: el producto tiene garantía
- * configurada, así que la venta **debería** llevar un rollo, pero no quedaba
- * ninguno sin vender. Antes esto era un `return` mudo — la venta se confirmaba,
+ * configurada, así que la venta **debería** llevar un rollo por unidad, pero no
+ * alcanzaron los que quedaban sin vender (`faltan`). Antes esto era un `return` mudo — la venta se confirmaba,
  * nadie se enteraba, y el Cliente después abría su panel y veía la compra sin
  * stock. Que no se pueda asignar es un hecho legítimo; que no se avise, no.
  */
 export type RollLinkResult =
-  | { assigned: true; fullRollCode: string }
-  | { assigned: false; reason: "sin-garantia" | "sin-rollos-libres" };
+  | { assigned: true; fullRollCodes: string[] }
+  | { assigned: false; reason: "sin-garantia" }
+  | { assigned: false; reason: "sin-rollos-libres"; fullRollCodes: string[]; faltan: number };
 
 export async function linkRollToSaleItem(
   tx: Tx,
   saleItemId: string,
   productId: string,
+  quantity: number,
   productUnitId?: string | null,
   buyerContactId?: string | null
 ): Promise<RollLinkResult> {
@@ -257,34 +301,48 @@ export async function linkRollToSaleItem(
   });
   if (!config?.warrantyEnabled) return { assigned: false, reason: "sin-garantia" };
 
-  let roll = productUnitId
-    ? await tx.warrantyRoll.findFirst({ where: { unitId: productUnitId, status: "IN_STOCK", saleItemId: null } })
-    : null;
+  const necesarios = productUnitId ? 1 : quantity;
+  // Nunca un corte: esos nacen vendidos y, si vuelven, quedan anulados.
+  const libre = { productId, status: "IN_STOCK" as const, saleItemId: null, parentRollId: null };
+  // Desempate por código: los rollos de un lote nacen en el mismo instante.
+  const orderBy = [{ createdAt: "asc" as const }, { fullRollCode: "asc" as const }];
 
-  if (!roll && !productUnitId && buyerContactId) {
-    roll = await tx.warrantyRoll.findFirst({
-      where: {
-        productId,
-        status: "IN_STOCK",
-        saleItemId: null,
-        currentLocation: { type: "PUNTO_REVENTA", contactId: buyerContactId },
-      },
-      orderBy: { createdAt: "asc" },
-    });
+  const rolls = productUnitId
+    ? await tx.warrantyRoll.findMany({ where: { ...libre, unitId: productUnitId }, take: 1 })
+    : buyerContactId
+      ? await tx.warrantyRoll.findMany({
+          where: { ...libre, currentLocation: { type: "PUNTO_REVENTA", contactId: buyerContactId } },
+          orderBy,
+          take: necesarios,
+        })
+      : [];
+
+  if (!productUnitId && rolls.length < necesarios) {
+    rolls.push(
+      ...(await tx.warrantyRoll.findMany({
+        where: { ...libre, id: { notIn: rolls.map((r) => r.id) } },
+        orderBy,
+        take: necesarios - rolls.length,
+      }))
+    );
   }
 
-  if (!roll && !productUnitId) {
-    roll = await tx.warrantyRoll.findFirst({
-      where: { productId, status: "IN_STOCK", saleItemId: null },
-      orderBy: { createdAt: "asc" },
-    });
-  }
+  for (const roll of rolls) await marcarRolloVendido(tx, roll, saleItemId);
 
-  // Hay garantía configurada pero no quedó ningún rollo sin vender. La venta
+  // Hay garantía configurada pero no alcanzaron los rollos sin vender. La venta
   // sigue —el stock existe, la mercadería sale— pero quien llama tiene que
   // enterarse, porque el Cliente va a abrir su panel y no va a ver el rollo.
-  if (!roll) return { assigned: false, reason: "sin-rollos-libres" };
+  const fullRollCodes = rolls.map((r) => r.fullRollCode);
+  const faltan = necesarios - rolls.length;
+  if (faltan > 0) return { assigned: false, reason: "sin-rollos-libres", fullRollCodes, faltan };
+  return { assigned: true, fullRollCodes };
+}
 
+async function marcarRolloVendido(
+  tx: Tx,
+  roll: { id: string; fullRollCode: string },
+  saleItemId: string
+): Promise<void> {
   await tx.warrantyRoll.update({
     where: { id: roll.id },
     data: {
@@ -305,8 +363,6 @@ export async function linkRollToSaleItem(
       },
     },
   });
-
-  return { assigned: true, fullRollCode: roll.fullRollCode };
 }
 
 /**
@@ -317,22 +373,55 @@ export async function linkRollToSaleItem(
  * sellable FIFO pool would let two different customers end up holding the
  * same "unique" warranty code, which is worse than leaving it orphaned.
  * No-op if the SaleItem never had a roll assigned.
+ *
+ * `quedan` es para la devolución parcial: cuántas unidades conserva el cliente.
+ * Se liberan solo los rollos que sobran de ese número, primero los que tienen
+ * menos garantías generadas. Devuelve los códigos que había que liberar y no se
+ * pudo, por tener una garantía activa.
+ *
+ * Los cortes de una venta por metro no vuelven a stock: si la venta se anula se
+ * borran (los metros vuelven al rollo abierto) y si se devuelven ya entregados
+ * (`devolucion`) quedan anulados — el pedazo no se vuelve a pegar al rollo.
  */
-export async function releaseRollForSaleItem(tx: Tx, saleItemId: string): Promise<void> {
-  const roll = await tx.warrantyRoll.findUnique({
+export async function releaseRollForSaleItem(
+  tx: Tx,
+  saleItemId: string,
+  quedan = 0,
+  opciones: { devolucion?: boolean } = {}
+): Promise<string[]> {
+  const rolls = await tx.warrantyRoll.findMany({
     where: { saleItemId },
     include: { installations: { select: { status: true } } },
   });
-  if (!roll) return;
+  const sobran = Math.max(0, rolls.length - quedan);
+  if (sobran === 0) return [];
 
-  const hasActiveInstallation = roll.installations.some((i) => i.status === "ACTIVE");
-  if (hasActiveInstallation) return;
+  const conActiva = rolls.filter((r) => r.installations.some((i) => i.status === "ACTIVE"));
+  const aLiberar = rolls
+    .filter((r) => !conActiva.includes(r))
+    .sort(
+      (a, b) => a.installations.length - b.installations.length || b.fullRollCode.localeCompare(a.fullRollCode)
+    )
+    .slice(0, sobran);
 
-  await tx.warrantyInstallation.deleteMany({ where: { rollId: roll.id, status: "PENDING" } });
-  await tx.warrantyRoll.update({
-    where: { id: roll.id },
-    data: { saleItemId: null, status: "IN_STOCK" },
-  });
+  for (const roll of aLiberar) {
+    if (roll.parentRollId) {
+      if (opciones.devolucion) {
+        await tx.warrantyInstallation.updateMany({ where: { rollId: roll.id, status: "PENDING" }, data: { status: "VOIDED" } });
+        await tx.warrantyRoll.update({ where: { id: roll.id }, data: { saleItemId: null, status: "VOIDED" } });
+      } else {
+        await tx.warrantyInstallation.deleteMany({ where: { rollId: roll.id } });
+        await tx.warrantyRoll.delete({ where: { id: roll.id } });
+      }
+      continue;
+    }
+    await tx.warrantyInstallation.deleteMany({ where: { rollId: roll.id, status: "PENDING" } });
+    await tx.warrantyRoll.update({
+      where: { id: roll.id },
+      data: { saleItemId: null, status: "IN_STOCK" },
+    });
+  }
+  return conActiva.slice(0, sobran - aLiberar.length).map((r) => r.fullRollCode);
 }
 
 /**
@@ -396,11 +485,16 @@ const DEFAULT_MAX_INSTALLATIONS = 15;
  * - `maxInstallations: null` en la config: sin límite (el operador lo dejó vacío).
  * - Sin config: 15, como siempre.
  */
-export function limiteDeInstalaciones(product: {
-  category: ProductCategory;
-  warrantyConfig: { maxInstallations: number | null } | null;
-}): number {
+export function limiteDeInstalaciones(
+  product: {
+    category: ProductCategory;
+    warrantyConfig: { maxInstallations: number | null } | null;
+  },
+  /** El tope propio del rollo (los cortes de una venta por metro lo traen). */
+  topeDelRollo?: number | null
+): number {
   if (product.category === "ARCHITECTURAL") return Infinity;
+  if (topeDelRollo != null) return topeDelRollo;
   if (!product.warrantyConfig) return DEFAULT_MAX_INSTALLATIONS;
   return product.warrantyConfig.maxInstallations ?? Infinity;
 }
@@ -533,7 +627,7 @@ export async function createAdditionalInstallation(
       return { ok: false as const, error: "Este rollo ya no admite más instalaciones", status: 400 };
     }
 
-    const maxInstallations = limiteDeInstalaciones(roll.product);
+    const maxInstallations = limiteDeInstalaciones(roll.product, roll.maxInstallations);
     const nextNumber = roll.installations.length + 1;
 
     // **El rubro no se pregunta: se deriva del producto del rollo.**
@@ -719,10 +813,17 @@ export async function activateInstallationWarranty(
 /**
  * Reserva un slot de instalación en un rollo, dentro de una transacción ajena.
  *
- * Reusa el `-I1` que `linkRollToSaleItem` deja en PENDING al vender el rollo;
- * recién cuando no queda ninguno libre crea el siguiente sub-código. Es la
- * misma cuenta que hace `createAdditionalInstallation` (sección 4.8 del
- * contrato), sin abrir transacción propia.
+ * **Siempre crea un sub-código nuevo; nunca reusa uno PENDING.** Hasta
+ * noviembre 2026 reusaba el primer PENDING que encontraba, pero un PENDING no
+ * es un slot libre: el taller pudo haberlo precargado para otro cliente desde
+ * Stock, haberle mandado el mail o haber copiado el link, y nada de eso queda
+ * registrado. Reusarlo le activaba a la persona B la garantía cuyo link tenía
+ * la persona A — con el nombre de B, pero la patente y la obra de A, porque la
+ * activación no pisa lo precargado. El costo de no reusar es que un `-I1` que
+ * nadie usa ocupa un lugar del tope; es preferible a cruzar dos garantías.
+ *
+ * Misma cuenta que `createAdditionalInstallation` (sección 4.8 del contrato),
+ * sin abrir transacción propia.
  *
  * Devuelve null cuando el rollo ya no admite más instalaciones o está anulado.
  * El que llama decide si eso es un error o algo que se reporta y sigue.
@@ -737,37 +838,22 @@ export async function allocateInstallationTx(
       id: true,
       fullRollCode: true,
       status: true,
-      installations: {
-        orderBy: { installationNumber: "asc" },
-        select: {
-          id: true,
-          installationNumber: true,
-          installationCode: true,
-          activationToken: true,
-          status: true,
-        },
-      },
+      // El número más alto, no la cantidad: si alguna vez se borró un slot del
+      // medio, `length + 1` chocaría con el @@unique([rollId, installationNumber]).
+      installations: { orderBy: { installationNumber: "desc" }, take: 1, select: { installationNumber: true } },
+      _count: { select: { installations: true } },
+      maxInstallations: true,
       product: { select: { category: true, warrantyConfig: { select: { maxInstallations: true } } } },
     },
   });
   if (!roll || roll.status === "VOIDED") return null;
 
-  const libre = roll.installations.find((i) => i.status === "PENDING");
-  if (libre) {
-    return {
-      id: libre.id,
-      installationCode: libre.installationCode,
-      activationToken: libre.activationToken,
-    };
-  }
-
-  const maxInstallations = limiteDeInstalaciones(roll.product);
-  const nextNumber = roll.installations.length + 1;
-  if (nextNumber > maxInstallations) {
+  const maxInstallations = limiteDeInstalaciones(roll.product, roll.maxInstallations);
+  if (roll._count.installations >= maxInstallations) {
     await tx.warrantyRoll.update({ where: { id: roll.id }, data: { status: "EXHAUSTED" } });
     return null;
   }
-
+  const nextNumber = (roll.installations[0]?.installationNumber ?? 0) + 1;
   const creada = await tx.warrantyInstallation.create({
     data: {
       rollId: roll.id,
@@ -779,7 +865,7 @@ export async function allocateInstallationTx(
     select: { id: true, installationCode: true, activationToken: true },
   });
 
-  if (nextNumber >= maxInstallations) {
+  if (roll._count.installations + 1 >= maxInstallations) {
     await tx.warrantyRoll.update({ where: { id: roll.id }, data: { status: "EXHAUSTED" } });
   }
 

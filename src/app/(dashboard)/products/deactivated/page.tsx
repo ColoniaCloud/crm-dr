@@ -10,7 +10,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { ArrowLeft, Package, Power, Trash2 } from "@/components/icons";
-import { useCurrency } from "@/contexts/currency-context";
+import { ProductPrice } from "@/components/products/product-price";
 
 const CATEGORY_LABEL: Record<string, string> = {
   AUTOMOTIVE: "Automotriz",
@@ -32,13 +32,14 @@ interface Product {
   brand: string | null;
   shade: string | null;
   stock: number;
-  price: number;
+  price: number | null;
+  listPriceUsd: number | null;
+  promoPriceUsd: number | null;
   imageUrl: string | null;
   _count: { units: number };
 }
 
 export default function DeactivatedProductsPage() {
-  const { format: formatCurrency } = useCurrency();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -216,7 +217,7 @@ export default function DeactivatedProductsPage() {
                       <TableCell className="text-sm text-muted-foreground">{product.subcategory ?? "-"}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{product.brand ?? "-"}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{product.stock}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{formatCurrency(product.price)}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground"><ProductPrice product={product} /></TableCell>
                       <TableCell className="text-sm text-muted-foreground">{product._count.units}</TableCell>
                     </TableRow>
                   ))}

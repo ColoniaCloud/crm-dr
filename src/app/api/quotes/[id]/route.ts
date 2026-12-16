@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { round2 } from "@/lib/pricing";
+import { calcTax } from "@/lib/utils";
 import { requireRole } from "@/lib/api-auth";
+import { calcQuote } from "@/lib/quote-calc";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
 const log = createLogger("api/quotes/[id]");
@@ -51,35 +54,27 @@ export async function PUT(
   try {
     const { id } = await params;
     const body = await request.json();
-    const { items, ...quoteData } = body;
+    // `applyTier` no es una columna, y los montos del escalafón los calcula el servidor.
+    const { items, applyTier, tagDiscount: _t, discountTagLabel: _l, ...quoteData } = body;
+    void _t;
+    void _l;
 
     if (items) {
-      const processedItems = items.map(
-        (item: { productId: string; quantity: number; unitPrice: number; discount?: number; discountType?: string }) => {
-          const lineTotal = item.quantity * item.unitPrice;
-          let discountAmount = 0;
-          if (item.discount && item.discount > 0) {
-            discountAmount = item.discountType === "PERCENT"
-              ? lineTotal * (item.discount / 100)
-              : item.discount;
-          }
-          return {
-            productId: item.productId,
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            discount: item.discount || 0,
-            discountType: item.discountType || "FIXED",
-            total: lineTotal - discountAmount,
-          };
-        }
-      );
-
-      const subtotal = processedItems.reduce(
-        (sum: number, item: { total: number }) => sum + item.total,
-        0
-      );
-      const tax = Number(quoteData.tax ?? 0);
-      const total = subtotal + tax;
+      // El precio ya incluye el IVA. Solo lo siguen sumando los presupuestos que
+      // se emitieron así (diciembre 2026): sus precios estaban sin IVA.
+      const guardado = await prisma.quote.findUnique({
+        where: { id },
+        select: { contactId: true, exchangeRate: true, requiresFactura: true, tax: true },
+      });
+      if (!guardado) return NextResponse.json({ error: "Quote not found" }, { status: 404 });
+      const { items: processedItems, subtotal, tagDiscount, discountTagLabel } =
+        await calcQuote(guardado.contactId, items, applyTier !== false);
+      const tax = guardado.exchangeRate != null
+        ? Number(guardado.tax) > 0 && (quoteData.requiresFactura ?? guardado.requiresFactura)
+          ? calcTax(subtotal - tagDiscount)
+          : 0
+        : Number(quoteData.tax ?? 0);
+      const total = round2(subtotal - tagDiscount + tax);
 
       // Delete existing items and recreate
       await prisma.quoteItem.deleteMany({ where: { quoteId: id } });
@@ -89,19 +84,13 @@ export async function PUT(
         data: {
           ...quoteData,
           subtotal,
-          discount: quoteData.discount ?? 0,
+          discount: tagDiscount,
+          tagDiscount,
+          discountTagLabel,
+          tax,
           total,
           items: {
-            create: processedItems.map(
-              (item: { productId: string; quantity: number; unitPrice: number; discount: number; discountType: string; total: number }) => ({
-                productId: item.productId,
-                quantity: item.quantity,
-                unitPrice: item.unitPrice,
-                discount: item.discount,
-                discountType: item.discountType,
-                total: item.total,
-              })
-            ),
+            create: processedItems,
           },
         },
         include: {
@@ -169,6 +158,7 @@ export async function POST(
       );
     }
 
+    const tax = quote.exchangeRate === null ? 0 : Number(quote.tax);
     const result = await prisma.$transaction(async (tx) => {
       // a. Create a Sale from the quote data
       const sale = await tx.sale.create({
@@ -178,12 +168,14 @@ export async function POST(
           requiresFactura: quote.requiresFactura,
           subtotal: quote.subtotal,
           discount: quote.discount,
-          // Ninguna venta lleva IVA sumado aparte, ni siquiera la que sale de
-          // un presupuesto viejo que si lo tenia cargado: si se copiara ese
-          // `tax`, la venta quedaria con un 21% encima de un precio que ya lo
-          // incluye. El total se rearma sin ese agregado.
-          tax: 0,
-          total: Number(quote.subtotal) - Number(quote.discount),
+          tagDiscount: quote.tagDiscount,
+          discountTagLabel: quote.discountTagLabel,
+          // Se cobra lo que el presupuesto prometio: los nuevos no suman IVA
+          // (tax 0) y los que lo sumaban lo conservan. Los de antes de los precios en dolares (sin cotizacion
+          // guardada) tenian el IVA adentro del precio: a esos no se les suma.
+          tax,
+          total: Number(quote.subtotal) - Number(quote.discount) + tax,
+          exchangeRate: quote.exchangeRate,
           notes: quote.notes,
           items: {
             // b. Create SaleItems from QuoteItems
@@ -192,6 +184,9 @@ export async function POST(
               quantity: item.quantity,
               unitPrice: item.unitPrice,
               total: item.total,
+              // El escalafón que se le prometió en el presupuesto, tal cual.
+              tagDiscount: item.tagDiscount,
+              discountTagLabel: item.discountTagLabel,
             })),
           },
         },

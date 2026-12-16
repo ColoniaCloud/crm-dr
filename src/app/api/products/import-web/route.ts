@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
-import { planWebCatalogImport, runWebCatalogImport, WebCatalogError } from "@/lib/web-catalog-import";
+import { planWebCatalogImport, runWebCatalogImport } from "@/lib/web-catalog-import";
 
 const log = createLogger("api/products/import-web");
 
 /**
- * Productos de kristallfilm.com que faltan en el CRM (ver lib/web-catalog-import.ts).
- * GET = vista previa, POST = los crea. Solo SUPERADMIN: da de alta catálogo.
+ * Carga única de la ficha técnica desde la planilla del catálogo web (ver
+ * lib/web-catalog-import.ts). GET = vista previa, POST = la aplica. Solo
+ * SUPERADMIN: da de alta catálogo y decide qué publica la web.
  */
 async function requireSuperAdmin() {
   const session = await auth();
@@ -21,12 +22,12 @@ function summarize(plan: Awaited<ReturnType<typeof planWebCatalogImport>>) {
   return {
     catalogGeneratedAt: plan.catalogGeneratedAt,
     totalInWeb: plan.totalInWeb,
-    alreadyInCrm: plan.alreadyInCrm,
+    upToDate: plan.upToDate,
+    toUpdate: plan.toUpdate.map(({ sku, name, fields, publish }) => ({ sku, name, fields, publish })),
     missing: plan.missing.map((m) => ({
       sku: m.sku,
       name: m.data.name,
       category: m.data.category,
-      subcategory: m.data.subcategory ?? null,
     })),
   };
 }
@@ -37,9 +38,8 @@ export async function GET() {
   try {
     return NextResponse.json(summarize(await planWebCatalogImport()));
   } catch (err) {
-    if (err instanceof WebCatalogError) return NextResponse.json({ error: err.message }, { status: 502 });
     log.error({ err }, "Error planning web catalog import");
-    return NextResponse.json({ error: "No se pudo comparar con el catálogo web" }, { status: 500 });
+    return NextResponse.json({ error: "No se pudo comparar con la planilla" }, { status: 500 });
   }
 }
 
@@ -47,21 +47,30 @@ export async function POST() {
   const guard = await requireSuperAdmin();
   if (guard.error) return guard.error;
   try {
-    const { created, plan } = await runWebCatalogImport();
+    const { created, updated } = await runWebCatalogImport();
     for (const p of created) {
       await logOperatorAction({
         userId: guard.userId,
         action: "CREATE_PRODUCT",
         entityType: "PRODUCT",
         entityId: p.id,
-        description: `Importó "${p.name}" (${p.sku}) del catálogo web, inactivo y sin precio`,
+        description: `Creó "${p.name}" (${p.sku}) desde la planilla del catálogo web: inactivo, sin precio y publicado en la web`,
         link: `/products/${p.id}`,
       });
     }
-    return NextResponse.json({ created, alreadyInCrm: plan.alreadyInCrm });
+    for (const p of updated) {
+      await logOperatorAction({
+        userId: guard.userId,
+        action: "UPDATE_PRODUCT",
+        entityType: "PRODUCT",
+        entityId: p.id,
+        description: `Completó la ficha web de "${p.name}" (${p.sku}) desde la planilla del catálogo`,
+        link: `/products/${p.id}`,
+      });
+    }
+    return NextResponse.json({ created, updated });
   } catch (err) {
-    if (err instanceof WebCatalogError) return NextResponse.json({ error: err.message }, { status: 502 });
     log.error({ err }, "Error importing web catalog");
-    return NextResponse.json({ error: "No se pudo importar el catálogo web" }, { status: 500 });
+    return NextResponse.json({ error: "No se pudo cargar la ficha técnica" }, { status: 500 });
   }
 }

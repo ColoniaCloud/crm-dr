@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { resolveTierChange } from "@/lib/discount-tier";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
 import { isAdminRole } from "@/lib/utils";
@@ -105,6 +106,8 @@ export async function GET(
             type: contact.discountTag.type,
             value: contact.discountTag.value.toString(),
             active: contact.discountTag.active,
+            level: contact.discountTag.level,
+            operatorCanAssign: contact.discountTag.operatorCanAssign,
           }
         : null,
       consignmentBalance,
@@ -185,8 +188,14 @@ export async function PATCH(
     if (suppliers !== undefined) data.currentSupplier = JSON.stringify(suppliers);
     if (priceRange !== undefined) data.currentSupplierPrices = priceRange;
     if (creditTierId !== undefined) data.creditTierId = creditTierId || null;
-    // `null` (o "") desasigna la etiqueta: el cliente vuelve a precio de lista.
-    if (discountTagId !== undefined) data.discountTagId = discountTagId || null;
+    // El escalafón de descuento. `null` (o "") lo quita: vuelve a precio de lista.
+    let tierLog: string | null = null;
+    if (discountTagId !== undefined) {
+      const tier = await resolveTierChange(id, discountTagId || null, session.user.role);
+      if (!tier.ok) return NextResponse.json({ error: tier.error }, { status: tier.status });
+      data.discountTagId = discountTagId || null;
+      tierLog = tier.log;
+    }
 
     const result = await prisma.contact.updateMany({
       where: { id, ...WHERE_COMPRADOR },
@@ -197,7 +206,14 @@ export async function PATCH(
       return NextResponse.json({ error: "Cliente no encontrado" }, { status: 404 });
     }
 
-    await logOperatorAction({ userId: session.user.id, action: "UPDATE_CLIENT", entityType: "CLIENT", entityId: id, description: `Editó cliente (parcial)`, link: `/clients/${id}` });
+    await logOperatorAction({
+      userId: session.user.id,
+      action: tierLog ? "DISCOUNT_TIER_CHANGED" : "UPDATE_CLIENT",
+      entityType: "CLIENT",
+      entityId: id,
+      description: tierLog ?? `Editó cliente (parcial)`,
+      link: `/clients/${id}`,
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     log.error({ err: error }, "Error updating client");

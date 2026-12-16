@@ -1,9 +1,10 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { esDemo } from "@/lib/demo-context";
 import { isCloudApiConfigured, sendTemplateMessage, WhatsAppApiError } from "@/lib/whatsapp/client";
+import { cleanParam, recordOutbound } from "@/lib/whatsapp/outbound";
 import { normalizeWhatsappNumber } from "@/lib/whatsapp/phone";
+import { primaryLine } from "@/lib/whatsapp/lines";
+import { PERU_OUTREACH_TEMPLATE } from "@/lib/whatsapp/template-rules";
 import type { WhatsAppSendResponse, WhatsAppTemplateComponent } from "@/types/whatsapp";
 
 const log = createLogger("lib/whatsapp/notices");
@@ -28,7 +29,19 @@ const log = createLogger("lib/whatsapp/notices");
 const LANGUAGE = "es_AR";
 
 const TEMPLATE_BOOKING = process.env.WHATSAPP_TEMPLATE_BOOKING || "kristall_pedido_turno";
+/**
+ * La misma que `TEMPLATE_BOOKING` con dos botones de respuesta rápida:
+ * Confirmar (índice 0) y Rechazar (índice 1). Ver `booking-actions.ts`.
+ */
+const TEMPLATE_BOOKING_BUTTONS =
+  process.env.WHATSAPP_TEMPLATE_BOOKING_BUTTONS || "kristall_pedido_turno_botones";
 const TEMPLATE_DATA_REQUEST = process.env.WHATSAPP_TEMPLATE_DATA_REQUEST || "kristall_pedir_datos";
+/** Al cliente: el taller confirmó su turno. Botón URL "Cómo llegar" (Google Maps). */
+const TEMPLATE_BOOKING_CONFIRMED =
+  process.env.WHATSAPP_TEMPLATE_BOOKING_CONFIRMED || "kristall_turno_confirmado";
+/** Al cliente: el taller no pudo tomar su turno. Botón URL "Pedir otro turno". */
+const TEMPLATE_BOOKING_REJECTED =
+  process.env.WHATSAPP_TEMPLATE_BOOKING_REJECTED || "kristall_turno_rechazado";
 
 // ─── Avisos ──────────────────────────────────────────────────────────────────
 
@@ -37,8 +50,13 @@ const TEMPLATE_DATA_REQUEST = process.env.WHATSAPP_TEMPLATE_DATA_REQUEST || "kri
  *
  * Variables: {{1}} servicio · {{2}} cuándo · {{3}} cliente y teléfono ·
  * {{4}} detalle (patente o dirección) · {{5}} link a la bandeja.
+ *
+ * Con `buttonPayloads` (Confirmar, Rechazar) sale la versión con botones. Si
+ * esa no sale —típicamente porque Meta todavía no la aprobó—, se manda la de
+ * siempre: el aviso llega igual y el pedido se responde desde el panel. Así el
+ * código se puede desplegar antes de que la plantilla nueva esté aprobada.
  */
-export function sendBookingNotice(args: {
+export async function sendBookingNotice(args: {
   to: string;
   contactId?: string | null;
   serviceName: string;
@@ -46,12 +64,74 @@ export function sendBookingNotice(args: {
   clientLine: string;
   detalle: string;
   linkBandeja: string;
+  buttonPayloads?: [confirmar: string, rechazar: string];
 }): Promise<boolean> {
+  const variables = [args.serviceName, args.cuando, args.clientLine, args.detalle || "Sin detalle", args.linkBandeja];
+  if (args.buttonPayloads) {
+    const sent = await sendTemplateNotice({
+      to: args.to,
+      templateName: TEMPLATE_BOOKING_BUTTONS,
+      variables,
+      quickReplyPayloads: args.buttonPayloads,
+      contactId: args.contactId,
+    });
+    if (sent) return true;
+    log.warn({ template: TEMPLATE_BOOKING_BUTTONS }, "La plantilla con botones no salió; va la de siempre");
+  }
   return sendTemplateNotice({
     to: args.to,
     templateName: TEMPLATE_BOOKING,
-    variables: [args.serviceName, args.cuando, args.clientLine, args.detalle || "Sin detalle", args.linkBandeja],
+    variables,
     contactId: args.contactId,
+  });
+}
+
+/**
+ * Al cliente final: el taller confirmó su turno.
+ *
+ * Variables: {{1}} nombre de pila · {{2}} taller · {{3}} servicio · {{4}} cuándo ·
+ * {{5}} dirección del taller. Botón 0 (URL): lo que va detrás de
+ * `https://www.google.com/maps/dir/?api=1&destination=` — "lat,lng" o la
+ * dirección, ya codificada para URL.
+ */
+export function sendBookingConfirmedToClient(args: {
+  to: string;
+  nombre: string;
+  taller: string;
+  serviceName: string;
+  cuando: string;
+  direccion: string;
+  mapsDestination: string;
+}): Promise<boolean> {
+  return sendTemplateNotice({
+    to: args.to,
+    templateName: TEMPLATE_BOOKING_CONFIRMED,
+    variables: [args.nombre, args.taller, args.serviceName, args.cuando, args.direccion],
+    urlButtonSuffix: args.mapsDestination,
+  });
+}
+
+/**
+ * Al cliente final: el taller no pudo tomar su turno.
+ *
+ * Variables: {{1}} nombre de pila · {{2}} taller · {{3}} servicio · {{4}} cuándo ·
+ * {{5}} teléfono del taller. Botón 0 (URL): el handle de la página del taller,
+ * detrás de `https://polariz.ar/`, para pedir otro horario.
+ */
+export function sendBookingRejectedToClient(args: {
+  to: string;
+  nombre: string;
+  taller: string;
+  serviceName: string;
+  cuando: string;
+  telefonoTaller: string;
+  handle: string;
+}): Promise<boolean> {
+  return sendTemplateNotice({
+    to: args.to,
+    templateName: TEMPLATE_BOOKING_REJECTED,
+    variables: [args.nombre, args.taller, args.serviceName, args.cuando, args.telefonoTaller],
+    urlButtonSuffix: args.handle,
   });
 }
 
@@ -88,6 +168,14 @@ async function sendTemplateNotice(args: {
   variables: string[];
   /** Índices (0-based) de variables que no se guardan en el registro. */
   redact?: number[];
+  /**
+   * El payload de cada botón de respuesta rápida, en el orden de la plantilla.
+   * Es lo que vuelve por el webhook cuando lo tocan. No se guarda en el
+   * registro: es una llave.
+   */
+  quickReplyPayloads?: string[];
+  /** Lo que completa el `{{1}}` del final del botón URL (índice 0) de la plantilla. */
+  urlButtonSuffix?: string;
   contactId?: string | null;
   sentById?: string | null;
 }): Promise<boolean> {
@@ -109,11 +197,31 @@ async function sendTemplateNotice(args: {
 
   const components: WhatsAppTemplateComponent[] = [
     { type: "body", parameters: args.variables.map((v) => ({ type: "text", text: cleanParam(v) })) },
+    ...(args.quickReplyPayloads ?? []).map(
+      (payload, i): WhatsAppTemplateComponent => ({
+        type: "button",
+        sub_type: "quick_reply",
+        index: String(i),
+        parameters: [{ type: "payload", payload }],
+      })
+    ),
+    ...(args.urlButtonSuffix
+      ? [
+          {
+            type: "button",
+            sub_type: "url",
+            index: "0",
+            parameters: [{ type: "text", text: args.urlButtonSuffix }],
+          } as WhatsAppTemplateComponent,
+        ]
+      : []),
   ];
 
   let response: WhatsAppSendResponse;
   try {
-    response = await sendTemplateMessage(to, args.templateName, LANGUAGE, components);
+    // Siempre por la línea principal (WPP Carlos): los toques en los botones
+    // vuelven a la línea que mandó el mensaje, y el webhook solo los atiende ahí.
+    response = await sendTemplateMessage(to, args.templateName, LANGUAGE, components, primaryLine().phoneNumberId || undefined);
   } catch (err) {
     const detail = err instanceof WhatsAppApiError ? { code: err.code, status: err.httpStatus } : {};
     log.error(
@@ -128,16 +236,24 @@ async function sendTemplateNotice(args: {
     await recordOutbound({
       wamid,
       to,
-      templateName: args.templateName,
-      components: [
-        {
-          type: "body",
-          parameters: args.variables.map((v, i) => ({
-            type: "text" as const,
-            text: args.redact?.includes(i) ? "[tapado]" : cleanParam(v),
-          })),
+      type: "template",
+      content: {
+        type: "template",
+        template: {
+          name: args.templateName,
+          language: { code: LANGUAGE },
+          components: [
+            {
+              type: "body",
+              parameters: args.variables.map((v, i) => ({
+                type: "text",
+                text: args.redact?.includes(i) ? "[tapado]" : cleanParam(v),
+              })),
+            },
+          ],
         },
-      ],
+      },
+      templateName: args.templateName,
       response,
       contactId: args.contactId,
       sentById: args.sentById,
@@ -147,81 +263,19 @@ async function sendTemplateNotice(args: {
 }
 
 /**
- * Deja la fila del saliente para que los estados que llegan por webhook (sent,
- * delivered, read, failed) tengan a quién actualizar.
- *
- * Puede pasar que el estado llegue antes que esta fila (el webhook y la
- * respuesta de la API corren en paralelo): en ese caso el procesador del webhook
- * ya dejó una fila mínima de tipo "unknown" y acá se completa en vez de chocar.
+ * Las plantillas que el CRM manda solo, con lo que deja de funcionar si se borran.
+ * Se pueden borrar igual, pero la gestión lo advierte y pide escribir el nombre:
+ * borrarlas deja esos envíos fallando sin que nadie se entere.
  */
-async function recordOutbound(args: {
-  wamid: string;
-  to: string;
-  templateName: string;
-  components: WhatsAppTemplateComponent[];
-  response: WhatsAppSendResponse;
-  contactId?: string | null;
-  sentById?: string | null;
-}): Promise<void> {
-  const content = {
-    type: "template",
-    template: { name: args.templateName, language: { code: LANGUAGE }, components: args.components },
-  } as unknown as Prisma.InputJsonValue;
-  const rawPayload = args.response as unknown as Prisma.InputJsonValue;
-
-  try {
-    await prisma.whatsAppCloudMessage.create({
-      data: {
-        wamid: args.wamid,
-        direction: "outbound",
-        from: (process.env.WHATSAPP_BUSINESS_NUMBER || process.env.WHATSAPP_PHONE_NUMBER_ID || "").replace(/\D/g, ""),
-        to: args.to,
-        type: "template",
-        content,
-        timestamp: new Date(),
-        status: "sent",
-        statusUpdatedAt: new Date(),
-        phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID ?? "",
-        wabaId: process.env.WHATSAPP_WABA_ID ?? "",
-        contactId: args.contactId ?? null,
-        sentById: args.sentById ?? null,
-        templateName: args.templateName,
-        rawPayload,
-      },
-    });
-  } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-      // Ya estaba la fila mínima del webhook: se le pone el contenido.
-      await prisma.whatsAppCloudMessage
-        .updateMany({
-          where: { wamid: args.wamid, type: "unknown" },
-          data: {
-            type: "template",
-            content,
-            contactId: args.contactId ?? null,
-            sentById: args.sentById ?? null,
-            templateName: args.templateName,
-            rawPayload,
-          },
-        })
-        .catch((e) => log.error({ err: e }, "No se pudo completar el registro del WhatsApp"));
-      return;
-    }
-    // El mensaje ya salió; que no quede registrado no es motivo para fallar.
-    log.error({ err }, "No se pudo registrar el WhatsApp enviado");
-  }
-}
-
-/**
- * Meta rechaza las variables con saltos de línea, tabulaciones o más de 4
- * espacios seguidos, y las vacías. Se limpian acá para que un dato sucio (una
- * dirección con un enter) no tumbe el aviso entero.
- */
-function cleanParam(value: string): string {
-  const clean = (value ?? "")
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/ {5,}/g, "    ")
-    .trim()
-    .slice(0, 1000);
-  return clean || "-";
+export function systemTemplateUses(): Record<string, string> {
+  return {
+    [TEMPLATE_BOOKING]: "el aviso de pedido de turno al instalador (es la versión sin botones, la de respaldo)",
+    [TEMPLATE_BOOKING_BUTTONS]: "el aviso de pedido de turno al instalador con los botones Confirmar / Rechazar",
+    [TEMPLATE_DATA_REQUEST]: "«Pedir datos»: el link para que el cliente cargue su email",
+    [TEMPLATE_BOOKING_CONFIRMED]: "el aviso al cliente de que el taller confirmó su turno",
+    [TEMPLATE_BOOKING_REJECTED]: "el aviso al cliente de que el taller rechazó su turno",
+    [process.env.WHATSAPP_TEMPLATE_DISTRIBUTOR || "kristall_propuesta_distribuidor"]:
+      "la invitación al Programa Distribuidor (/distribuidores-peru)",
+    [PERU_OUTREACH_TEMPLATE]: "el envío masivo desde Contactos Perú",
+  };
 }

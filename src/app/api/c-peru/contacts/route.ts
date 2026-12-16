@@ -6,11 +6,21 @@ import { requireRole } from "@/lib/api-auth";
 import { validateBody } from "@/lib/api-validation";
 import { logOperatorAction } from "@/lib/notifications";
 import { createLogger } from "@/lib/logger";
+import {
+  filterByWhatsappActivity,
+  getWrittenPeers,
+  hasWhatsappConversation,
+  isReached,
+  type WhatsappActivityFilter,
+} from "@/lib/whatsapp/written-peers";
 
 const log = createLogger("api/c-peru/contacts");
 
 // Tope de la lista: es una herramienta de prospección, no un archivo histórico.
 const LIST_LIMIT = 2000;
+
+// Cuántas fichas se revisan al filtrar por actividad de WhatsApp (antes de aplicar el tope).
+const ACTIVITY_SCAN_LIMIT = 10000;
 
 const optionalText = (max: number) => z.string().max(max).nullable().optional();
 
@@ -45,14 +55,18 @@ export async function GET(request: Request) {
   const department = searchParams.get("department")?.trim();
   const onlyWhatsApp = searchParams.get("whatsapp") === "1";
   const onlyEmail = searchParams.get("email") === "1";
-  const contacted = searchParams.get("contacted");
+  // "1": ya contactados. "0": pendientes. Cuenta como contactado el marcado a mano Y el que
+  // tiene mensajes de WhatsApp (ver `isReached`), por eso se decide abajo y no en la consulta.
+  const rawContacted = searchParams.get("contacted");
+  const contacted = rawContacted === "0" || rawContacted === "1" ? rawContacted : null;
+  // "never": nunca se les escribió por WhatsApp. "written": ya hay mensajes con ese número.
+  const rawActivity = searchParams.get("wa");
+  const activity: WhatsappActivityFilter | null = rawActivity === "never" || rawActivity === "written" ? rawActivity : null;
 
   const where: Prisma.PeruContactWhereInput = {};
   if (department) where.department = department;
-  if (onlyWhatsApp) where.whatsapp = { not: null };
+  if (onlyWhatsApp || activity) where.whatsapp = { not: null };
   if (onlyEmail) where.email = { not: null };
-  if (contacted === "1") where.contacted = true;
-  if (contacted === "0") where.contacted = false;
   if (q) {
     where.OR = [
       { name: { contains: q } },
@@ -63,12 +77,58 @@ export async function GET(request: Request) {
     ];
   }
 
-  const [contacts, total] = await Promise.all([
-    prisma.peruContact.findMany({ where, orderBy: { createdAt: "desc" }, take: LIST_LIMIT }),
-    prisma.peruContact.count({ where }),
-  ]);
+  // Los mensajes viven en otra tabla y los números se normalizan: lo que depende de ellos
+  // (el estado de contacto y el filtro de WhatsApp) no se puede decidir en la consulta. Se
+  // trae todo lo que cumple lo demás, se marca y se descarta en memoria, y recién entonces
+  // se aplica el tope de la lista.
+  try {
+    const [candidates, written] = await Promise.all([
+      prisma.peruContact.findMany({ where, orderBy: { createdAt: "desc" }, take: ACTIVITY_SCAN_LIMIT }),
+      getWrittenPeers(),
+    ]);
 
-  return NextResponse.json({ contacts, total, truncated: total > contacts.length });
+    let matching = activity ? filterByWhatsappActivity(candidates, written, activity) : candidates;
+    if (contacted) {
+      matching = matching.filter((c) => isReached(c, written) === (contacted === "1"));
+    }
+
+    return NextResponse.json({
+      // `whatsappWritten` le permite a la pantalla mostrar «contactado» aunque nadie haya tildado la ficha.
+      contacts: matching
+        .slice(0, LIST_LIMIT)
+        .map((c) => ({ ...c, whatsappWritten: hasWhatsappConversation(c.whatsapp, written) })),
+      total: matching.length,
+      truncated: matching.length > LIST_LIMIT,
+    });
+  } catch (err) {
+    log.error({ err }, "Error al listar contactos de Perú");
+    return NextResponse.json({ error: "No se pudieron cargar los contactos" }, { status: 500 });
+  }
+}
+
+const bulkContactedSchema = z.object({
+  ids: z.array(z.string().min(1).max(64)).min(1).max(500),
+  contacted: z.boolean(),
+});
+
+/** Marca varios contactos como contactados (o pendientes) de una vez, tras un envío masivo. */
+export async function PATCH(request: Request) {
+  const gate = await requireRole();
+  if (!gate.success) return gate.response;
+
+  const parsed = validateBody(bulkContactedSchema, await request.json().catch(() => null));
+  if (!parsed.success) return parsed.response;
+
+  try {
+    const { count } = await prisma.peruContact.updateMany({
+      where: { id: { in: parsed.data.ids } },
+      data: { contacted: parsed.data.contacted },
+    });
+    return NextResponse.json({ updated: count });
+  } catch (err) {
+    log.error({ err }, "Error al actualizar contactos de Perú en lote");
+    return NextResponse.json({ error: "Error al actualizar los contactos" }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {

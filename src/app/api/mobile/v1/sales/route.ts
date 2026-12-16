@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getRecentRates, getUsdRate } from "@/lib/exchange-rate";
+import { chargePriceUsd, round2, usdToArs } from "@/lib/pricing";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import { requireMobileAuth } from "@/lib/mobile-auth";
 import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
 import { sendNotification, escapeHtml, logOperatorAction, notifyAdmins } from "@/lib/notifications";
@@ -9,8 +12,10 @@ import { confirmSale } from "@/lib/sales";
 import { avisarFacturaPendiente } from "@/lib/factura-notify";
 import { notifyNewPurchase } from "@/lib/client-portal";
 import { resolveSaleDiscount } from "@/lib/discount-tags";
+import { getOperatorDiscountMaxPct } from "@/lib/discount-settings";
 import { validateBody } from "@/lib/api-validation";
 import { serializeSaleDetail } from "@/lib/mobile-sale";
+import { computeSaleRemaining, sumCreditedReturns } from "@/lib/account-calc";
 import { createLogger } from "@/lib/logger";
 import { REMITO_SUMMARY_SELECT } from "@/lib/remito-document";
 
@@ -62,6 +67,7 @@ export async function GET(request: Request) {
         contact: { select: { id: true, firstName: true, lastName: true, company: true } },
         items: { select: { id: true, quantity: true } },
         payments: { select: { amount: true } },
+        returns: { select: { total: true, refund: true } },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -75,7 +81,11 @@ export async function GET(request: Request) {
           sale.contact.company || `${sale.contact.firstName} ${sale.contact.lastName}`.trim(),
         total: Number(sale.total),
         totalPaid,
-        remaining: Number(sale.total) - totalPaid,
+        remaining: computeSaleRemaining({
+          total: Number(sale.total),
+          paid: totalPaid,
+          creditedReturns: sumCreditedReturns(sale.returns),
+        }),
         status: sale.status,
         itemsCount: sale.items.length,
         createdAt: sale.createdAt.toISOString(),
@@ -108,22 +118,35 @@ export async function POST(request: Request) {
     // sin chistar. Se contrasta contra el precio real y se corta con un mensaje
     // que nombra el producto, para que el vendedor lo vuelva a agregar en vez
     // de cerrar la venta al precio viejo.
+    //
+    // El precio real es en dólares, así que se acepta cualquiera de las
+    // cotizaciones de las últimas 24 horas: que el dólar se mueva mientras el
+    // vendedor arma el carrito no puede tirarle la venta.
+    await ensureUsdPrices();
+    const rates = await getRecentRates();
+    const rate = (await getUsdRate())?.venta ?? null;
+    if (rate === null) {
+      throw new Error("No hay cotización del dólar para calcular los precios. Probá de nuevo en un minuto.");
+    }
     const productIds = [...new Set(items.map((i) => i.productId))];
     const catalogo = await prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, name: true, price: true },
+      select: { id: true, name: true, listPriceUsd: true, promoPriceUsd: true },
     });
-    const precioReal = new Map(catalogo.map((p) => [p.id, Number(p.price)]));
+    const precioReal = new Map(catalogo.map((p) => [p.id, chargePriceUsd(p)]));
 
     for (const item of items) {
       const esperado = precioReal.get(item.productId);
       if (esperado === undefined) {
         throw new Error("Uno de los productos del carrito ya no existe. Volvé a armarlo.");
       }
-      if (Math.round(esperado * 100) !== Math.round(item.unitPrice * 100)) {
-        const nombre = catalogo.find((p) => p.id === item.productId)?.name ?? "un producto";
+      const nombre = catalogo.find((p) => p.id === item.productId)?.name ?? "un producto";
+      if (esperado === null) {
+        throw new Error(`"${nombre}" no tiene precio cargado en el CRM.`);
+      }
+      if (!rates.some((r) => usdToArs(esperado, r) === Math.round(item.unitPrice))) {
         throw new Error(
-          `El precio de "${nombre}" cambió (ahora $${esperado.toLocaleString("es-AR")}). Volvé a agregarlo al carrito.`
+          `El precio de "${nombre}" cambió (ahora $${usdToArs(esperado, rate)!.toLocaleString("es-AR")}). Volvé a agregarlo al carrito.`
         );
       }
     }
@@ -143,20 +166,33 @@ export async function POST(request: Request) {
       items.map((item) => ({
         productId: item.productId,
         total: item.quantity * item.unitPrice,
+        unitPrice: item.unitPrice,
         discountTagId: item.discountTagId,
       })),
       manualDiscount,
       { allowOverride: role === "ADMIN" || role === "SUPERADMIN" }
     );
     if (!resolved.ok) throw new Error(resolved.error);
+    // El descuento a mano de un OPERATOR tiene tope: sin él, la escala de
+    // descuentos se saltea tipeando el número en el POS.
+    if (role === "OPERATOR" && manualDiscount > 0) {
+      const maxPct = await getOperatorDiscountMaxPct();
+      const tope = round2(((subtotal - resolved.tagDiscount) * maxPct) / 100);
+      if (manualDiscount > tope) {
+        throw new Error(
+          `El descuento a mano no puede pasar del ${maxPct}% ($${tope.toLocaleString("es-AR")} en esta venta). ` +
+            "Para un descuento mayor, pedile a un administrador que registre la venta."
+        );
+      }
+    }
     const { discount, tagDiscount, discountTagId, discountTagLabel } = resolved;
-    // Sin IVA encima, igual que /api/sales: el precio de lista ya lo incluye.
+    // Misma regla que /api/sales: el precio ya incluye el IVA.
     // money.ts del POS replica esta cuenta para cantarle el total al taller
     // antes de confirmar, asi que los dos lados tienen que decir lo mismo. Lo
     // que pide factura dispara el recordatorio a quien factura, abajo, apenas
     // la venta queda confirmada.
-    const tax = 0;
-    const total = subtotal - discount;
+    const total = round2(subtotal - discount);
+    const exchangeRate = rate;
 
     // Productos con garantía que se quedaron sin rollo al confirmar.
 
@@ -181,8 +217,8 @@ export async function POST(request: Request) {
           tagDiscount,
           discountTagId,
           discountTagLabel,
-          tax,
           total,
+          exchangeRate,
           notes,
           items: {
             // Por indice, no por productId: el carrito puede repetir el mismo
@@ -268,6 +304,7 @@ export async function POST(request: Request) {
         items: { include: { product: { select: { id: true, name: true, sku: true } } } },
         remito: { select: REMITO_SUMMARY_SELECT },
         payments: true,
+        returns: { select: { total: true, refund: true } },
       },
     });
 

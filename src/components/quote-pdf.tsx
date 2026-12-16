@@ -19,9 +19,12 @@ export interface QuotePDFData {
   };
   subtotal: number | string;
   discount: number | string;
+  /** "Escalafón Oro (15%)": de dónde sale `discount`. */
+  discountTagLabel?: string | null;
   total: number | string;
   tax?: number | string;
   requiresFactura?: boolean;
+  exchangeRate?: number | string | null;
   notes?: string | null;
   items: Array<{
     product: { name: string; category?: string };
@@ -145,12 +148,22 @@ export async function generateQuotePDF(quote: QuotePDFData): Promise<jsPDF> {
   const tX = W - margin - 60;
   let currentY = finalY;
 
-  if (quote.requiresFactura && Number(quote.tax || 0) > 0) {
+  const conIva = quote.requiresFactura && Number(quote.tax || 0) > 0;
+  const conDescuento = Number(quote.discount) > 0;
+  if (conIva || conDescuento) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10);
     doc.text("Subtotal:", tX, currentY);
     doc.text(fmt(quote.subtotal), W - margin, currentY, { align: "right" });
     currentY += 6;
+  }
+  if (conDescuento) {
+    // Alineado a la derecha, antes del monto: el nombre puede ser largo.
+    doc.text(`${quote.discountTagLabel ?? "Descuento"}:`, W - margin - 28, currentY, { align: "right" });
+    doc.text(`-${fmt(quote.discount)}`, W - margin, currentY, { align: "right" });
+    currentY += 6;
+  }
+  if (conIva) {
     doc.text("IVA (21%):", tX, currentY);
     doc.text(fmt(quote.tax!), W - margin, currentY, { align: "right" });
     currentY += 6;
@@ -161,13 +174,17 @@ export async function generateQuotePDF(quote: QuotePDFData): Promise<jsPDF> {
   doc.text("TOTAL:", tX, currentY);
   doc.text(fmt(quote.total), W - margin, currentY, { align: "right" });
 
-  // El precio de lista ya incluye el IVA, lleve factura o no: el aviso va
-  // siempre. Antes salia solo cuando NO se pedia factura y decia lo contrario.
   currentY += 10;
   doc.setFont("helvetica", "italic");
   doc.setFontSize(9);
   doc.setTextColor(150, 100, 0);
-  doc.text("Los precios expresados en la lista incluyen el IVA (21%).", margin, currentY);
+  doc.text(
+    !conIva
+      ? "Los precios expresados en la lista incluyen el IVA (21%)."
+      : "Los precios unitarios no incluyen IVA (21%).",
+    margin,
+    currentY
+  );
   doc.setTextColor(0, 0, 0);
 
   // Footer separator

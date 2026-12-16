@@ -33,6 +33,7 @@ import {
 import { PE_CITIES, PE_DEPARTMENTS, PE_DISTRICTS, matchPeruDepartment } from "@/lib/peru-geo";
 import { formatPeruPhone } from "@/lib/peru/phone";
 import { CityAutocomplete, SearchableSelect } from "./pickers";
+import { PeruWhatsAppButton } from "./peru-whatsapp";
 
 // El mapa de Google se carga recién en el cliente.
 const GoogleMapPicker = dynamic(
@@ -63,6 +64,8 @@ type PeruBusiness = {
   rating: number;
   userRatingsTotal: number;
   isSaved: boolean;
+  /** Ya hay mensajes de WhatsApp con este número (desde el CRM o desde la app del celular). */
+  whatsappWritten?: boolean;
 };
 
 type Notice = { kind: "ok" | "error"; text: string };
@@ -550,7 +553,7 @@ export function PeruScrapper({ onSaved }: { onSaved?: () => void }) {
                           )}
                           <p className="font-medium text-sm">{biz.name}</p>
                         </div>
-                        <SavedBadge saved={biz.isSaved} />
+                        <StatusBadges biz={biz} />
                       </div>
                       {biz.address && (
                         <p className="text-xs text-muted-foreground flex items-center gap-1">
@@ -625,7 +628,7 @@ export function PeruScrapper({ onSaved }: { onSaved?: () => void }) {
                             ) : "—"}
                           </TableCell>
                           <TableCell className="text-sm whitespace-nowrap">
-                            {biz.whatsapp ? <WhatsAppLink number={biz.whatsapp} /> : <span className="text-muted-foreground">—</span>}
+                            {biz.whatsapp ? <WhatsAppLink number={biz.whatsapp} name={biz.name} /> : <span className="text-muted-foreground">—</span>}
                           </TableCell>
                           <TableCell className="text-sm max-w-[200px]">
                             {biz.email ? (
@@ -643,7 +646,7 @@ export function PeruScrapper({ onSaved }: { onSaved?: () => void }) {
                           <TableCell>
                             <span className="text-xs text-muted-foreground">{biz.type}</span>
                           </TableCell>
-                          <TableCell><SavedBadge saved={biz.isSaved} /></TableCell>
+                          <TableCell><StatusBadges biz={biz} /></TableCell>
                           <TableCell className="text-right">
                             {!biz.isSaved ? (
                               <Button size="sm" variant="outline" disabled={savingId === biz.placeId} onClick={() => handleAdd(biz)} className="gap-1.5">
@@ -668,6 +671,21 @@ export function PeruScrapper({ onSaved }: { onSaved?: () => void }) {
   );
 }
 
+/** Si está guardado en Contactos y, aparte, si ya se le escribió por WhatsApp. */
+function StatusBadges({ biz }: { biz: PeruBusiness }) {
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <SavedBadge saved={biz.isSaved} />
+      {biz.whatsappWritten && (
+        <Badge className="bg-green-500/10 text-green-600 border-green-500/30 shrink-0 hover:bg-green-500/10" title="Ya hay mensajes de WhatsApp con este número">
+          <MessageCircle className="h-3 w-3 mr-1" />
+          Ya se le escribió
+        </Badge>
+      )}
+    </div>
+  );
+}
+
 function SavedBadge({ saved }: { saved: boolean }) {
   return saved ? (
     <Badge className="bg-green-500/10 text-green-600 border-green-500/30 shrink-0 hover:bg-green-500/10">
@@ -679,19 +697,12 @@ function SavedBadge({ saved }: { saved: boolean }) {
   );
 }
 
-export function WhatsAppLink({ number }: { number: string }) {
-  return (
-    <a
-      href={`https://wa.me/${number}`}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1 text-green-600 hover:underline"
-      title="Abrir chat de WhatsApp"
-    >
-      <MessageCircle className="h-3.5 w-3.5" />
-      {formatPeruPhone(`+${number}`)}
-    </a>
-  );
+/**
+ * El botón de WhatsApp de cada negocio: la primera vez manda la plantilla de
+ * presentación y después abre la conversación en el Inbox (ver `peru-whatsapp.tsx`).
+ */
+export function WhatsAppLink({ number, name, onSent }: { number: string; name?: string; onSent?: () => void }) {
+  return <PeruWhatsAppButton number={number} name={name} onSent={onSent} />;
 }
 
 function ContactLines({ biz }: { biz: PeruBusiness }) {
@@ -705,7 +716,7 @@ function ContactLines({ biz }: { biz: PeruBusiness }) {
       )}
       {biz.whatsapp && (
         <p className="text-xs flex items-center gap-1">
-          <WhatsAppLink number={biz.whatsapp} />
+          <WhatsAppLink number={biz.whatsapp} name={biz.name} />
         </p>
       )}
       {biz.email && (

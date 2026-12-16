@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { RecordConversationButton } from "@/components/channels/record-conversation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -414,6 +415,7 @@ export default function WarrantyClaimsPage() {
 
           {selected && (
             <div className="space-y-4">
+              <RecordConversationButton recordType="WARRANTY_CLAIM" recordId={selected.id} />
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <p className="text-muted-foreground text-xs mb-1">Reportado por</p>

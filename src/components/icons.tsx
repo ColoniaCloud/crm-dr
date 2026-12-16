@@ -31,6 +31,7 @@ import {
   BookOpen01Icon,
   BubbleChatIcon,
   Building03Icon,
+  AuctionIcon,
   BulbIcon,
   Calendar03Icon,
   CalendarCheckIn01Icon,
@@ -39,6 +40,7 @@ import {
   CallRinging02Icon,
   Camera01Icon,
   Cancel01Icon,
+  CarFrontIcon,
   CancelCircleIcon,
   ChartColumnIcon,
   ChartIncreaseIcon,
@@ -65,6 +67,7 @@ import {
   Flag02Icon,
   FloppyDiskIcon,
   Globe02Icon,
+  HashtagIcon,
   HeadphonesIcon,
   Image01Icon,
   ImageAdd01Icon,
@@ -87,6 +90,7 @@ import {
   Mail01Icon,
   Maximize01Icon,
   Message01Icon,
+  MetaIcon,
   Mic01Icon,
   Minimize01Icon,
   Moon02Icon,
@@ -103,6 +107,7 @@ import {
   PlayIcon,
   PowerServiceIcon,
   QrCodeIcon,
+  RulerIcon,
   QuoteDownIcon,
   RefreshIcon,
   RoboticIcon,
@@ -190,6 +195,8 @@ export const Bot = hugeicon(RoboticIcon, "Bot");
 export const Boxes = hugeicon(PackageIcon, "Boxes");
 export const Brain = hugeicon(AiBrain01Icon, "Brain");
 export const Building2 = hugeicon(Building03Icon, "Building2");
+export const Gavel = hugeicon(AuctionIcon, "Gavel");
+export const Hash = hugeicon(HashtagIcon, "Hash");
 export const Calendar = hugeicon(Calendar03Icon, "Calendar");
 export const CalendarCheck = hugeicon(CalendarCheckIn01Icon, "CalendarCheck");
 export const CalendarClock = hugeicon(CalendarLock01Icon, "CalendarClock");
@@ -256,6 +263,7 @@ export const MapPin = hugeicon(Location01Icon, "MapPin");
 export const Maximize2 = hugeicon(Maximize01Icon, "Maximize2");
 export const MessageCircle = hugeicon(BubbleChatIcon, "MessageCircle");
 export const MessageSquare = hugeicon(Message01Icon, "MessageSquare");
+export const Meta = hugeicon(MetaIcon, "Meta");
 export const Mic = hugeicon(Mic01Icon, "Mic");
 export const Minimize2 = hugeicon(Minimize01Icon, "Minimize2");
 export const Monitor = hugeicon(ComputerIcon, "Monitor");
@@ -275,6 +283,7 @@ export const Play = hugeicon(PlayIcon, "Play");
 export const Plus = hugeicon(Add01Icon, "Plus");
 export const Power = hugeicon(PowerServiceIcon, "Power");
 export const QrCode = hugeicon(QrCodeIcon, "QrCode");
+export const Ruler = hugeicon(RulerIcon, "Ruler");
 export const Quote = hugeicon(QuoteDownIcon, "Quote");
 export const Receipt = hugeicon(Invoice01Icon, "Receipt");
 export const RefreshCw = hugeicon(RefreshIcon, "RefreshCw");
@@ -303,6 +312,7 @@ export const Target = hugeicon(Target02Icon, "Target");
 export const Timer = hugeicon(Timer02Icon, "Timer");
 export const Trash2 = hugeicon(Delete02Icon, "Trash2");
 export const TrendingUp = hugeicon(ChartIncreaseIcon, "TrendingUp");
+export const Car = hugeicon(CarFrontIcon, "Car");
 export const Truck = hugeicon(DeliveryTruck01Icon, "Truck");
 export const Underline = hugeicon(TextUnderlineIcon, "Underline");
 export const Undo2 = hugeicon(Undo02Icon, "Undo2");

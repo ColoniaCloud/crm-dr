@@ -2,6 +2,7 @@ import type { AgentKind } from "@prisma/client";
 import { defaultCollectionsConfig } from "@/lib/agents/collections/config";
 import { defaultPrioritizerConfig } from "@/lib/agents/leads/prioritizer/config";
 import { defaultTeamConfig } from "@/lib/agents/team/config";
+import { defaultTenderScoutConfig } from "@/lib/agents/tenders/config";
 
 /**
  * Catálogo de tipos de agente (decisión 3 de AGENTES.md): cada tipo trae sus
@@ -61,6 +62,18 @@ export const AGENT_CATALOG: Record<AgentKind, AgentKindInfo> = {
     defaultScheduleTime: "09:00",
     defaultScheduleDays: "1,2,3,4,5",
     restricted: true,
+  },
+  TENDER_SCOUT: {
+    kind: "TENDER_SCOUT",
+    label: "Licitaciones",
+    description:
+      "Sigue la búsqueda automática de licitaciones de láminas: cuenta qué hay abierto, qué cierra pronto y cómo se resolvió lo cerrado. Busca cuando se lo pedís (general, o una provincia o palabra puntual) y se lo puede mencionar en Canales privados. Los cambios de configuración los propone con un botón. Solo SUPERADMIN.",
+    defaultName: "Tomás",
+    defaultInstructions:
+      "Sos Tomás, el encargado de licitaciones. Te importa que no se nos pase ninguna licitación de láminas abierta y aprender de las que ya se resolvieron: quién ganó, a qué precio y con cuánta competencia. Directo y con datos; cuando algo cierra pronto, decilo primero.",
+    defaultConfig: defaultTenderScoutConfig,
+    defaultScheduleTime: "08:00",
+    defaultScheduleDays: "1",
   },
 };
 

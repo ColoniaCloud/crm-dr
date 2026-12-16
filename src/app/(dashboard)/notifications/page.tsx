@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { sanitizeHtml } from "@/lib/sanitize";
+import { PushCard } from "@/components/push/push-setup";
 import {
   Bell, BellOff, CheckCheck, Phone, CalendarDays, CheckCircle2,
+  MessageSquare,
 } from "@/components/icons";
 
 interface Notif {
@@ -41,6 +43,8 @@ const TYPE_META: Record<string, { label: string; icon: React.ElementType; color:
   VISIT_ASSIGNED:   { label: "Visita asignada",    icon: CalendarDays, color: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300" },
   CALL_COMPLETED:   { label: "Llamada completada", icon: CheckCircle2, color: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400" },
   VISIT_COMPLETED:  { label: "Visita completada",  icon: CheckCircle2, color: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400" },
+  CHANNEL_MENTION:  { label: "Mención en Canales", icon: MessageSquare, color: "bg-primary/10 text-primary" },
+  CHANNEL_DIRECT:   { label: "Mensaje directo",    icon: MessageSquare, color: "bg-primary/10 text-primary" },
 };
 
 export default function NotificationsPage() {
@@ -125,6 +129,8 @@ export default function NotificationsPage() {
           </Button>
         )}
       </div>
+
+      <PushCard />
 
       <Card>
         <CardHeader className="pb-3 flex flex-row items-center gap-2">

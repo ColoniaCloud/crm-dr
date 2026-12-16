@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { round2 } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
 import { sendNotification, escapeHtml, logOperatorAction, notifyAdmins } from "@/lib/notifications";
 import { notifyNewPurchase } from "@/lib/client-portal";
@@ -29,6 +31,14 @@ const saleItemSchema = z.object({
    * que sí correspondía. Las dos cosas las distingue `resolveSaleDiscount`.
    */
   discountTagId: z.string().nullish(),
+  /**
+   * Venta por metro: metros de cada corte (enteros), el rollo abierto del que
+   * salen y cuántas garantías lleva cada corte. `quantity` es la cantidad de
+   * cortes y `unitPrice` el precio de uno. Ver src/lib/rollo-cortes.ts.
+   */
+  meters: z.number().int().positive().max(1000).optional(),
+  sourceRollId: z.string().optional(),
+  warrantiesPerCut: z.number().int().min(1).max(50).optional(),
 });
 
 const createSaleSchema = z.object({
@@ -136,6 +146,14 @@ export async function POST(request: Request) {
     const items = parsed.data.items.map((item) =>
       item.productUnitId ? { ...item, quantity: 1 } : item
     );
+    for (const item of items) {
+      if (Boolean(item.meters) !== Boolean(item.sourceRollId) || (item.meters && item.productUnitId)) {
+        return NextResponse.json(
+          { error: "Una línea por metro necesita los metros y el rollo abierto del que se corta." },
+          { status: 400 }
+        );
+      }
+    }
 
     const subtotal = items.reduce(
       (sum: number, item: { quantity: number; unitPrice: number }) =>
@@ -152,7 +170,9 @@ export async function POST(request: Request) {
       items.map((item) => ({
         productId: item.productId,
         total: item.quantity * item.unitPrice,
+        unitPrice: item.unitPrice,
         discountTagId: item.discountTagId,
+        sinEscalafon: Boolean(item.meters),
       })),
       manualDiscount,
       { allowOverride: true }
@@ -161,14 +181,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
     const { discount, tagDiscount, discountTagId, discountTagLabel } = resolved;
-    // Sin IVA encima: el precio de lista YA lo incluye, asi que sumarle un 21%
-    // a la venta que pedia factura lo cobraba dos veces. El total es el mismo
-    // lleve factura o no, y la factura se emite aparte por ese mismo total.
-    // `requiresFactura` se sigue guardando porque es lo que dispara el
-    // recordatorio a quien factura (src/lib/factura-notify.ts) al confirmarse
-    // la venta, y lo que decide el texto del remito.
-    const tax = 0;
-    const total = subtotal - discount;
+    // El precio de lista ya incluye el IVA: el total es el mismo con o sin
+    // factura. `requiresFactura` solo dispara el recordatorio a quien factura
+    // (src/lib/factura-notify.ts) al confirmarse la venta.
+    const total = round2(subtotal - discount);
+    // La venta queda en pesos; la cotización se guarda para poder explicarla.
+    const exchangeRate = (await getUsdRate())?.venta ?? null;
 
     if (type === "CONSIGNMENT") {
       const credit = await checkConsignmentCredit(contactId, total);
@@ -199,6 +217,16 @@ export async function POST(request: Request) {
           throw new Error("Esa unidad ya está vendida en otra venta");
         }
       }
+      for (const item of items) {
+        if (!item.sourceRollId) continue;
+        const rollo = await tx.warrantyRoll.findUnique({
+          where: { id: item.sourceRollId },
+          select: { productId: true, status: true },
+        });
+        if (!rollo || rollo.productId !== item.productId || rollo.status !== "OPEN") {
+          throw new Error("El rollo elegido para cortar no está abierto o no es de ese producto");
+        }
+      }
 
       // Create sale with items
       const sale = await tx.sale.create({
@@ -212,8 +240,8 @@ export async function POST(request: Request) {
           tagDiscount,
           discountTagId,
           discountTagLabel,
-          tax,
           total,
+          exchangeRate,
           notes,
           items: {
             // `resolved.lines` viene en el mismo orden que `items` — por indice y
@@ -225,6 +253,9 @@ export async function POST(request: Request) {
               unitPrice: item.unitPrice,
               total: item.quantity * item.unitPrice,
               productUnitId: item.productUnitId ?? null,
+              meters: item.meters ?? null,
+              sourceRollId: item.sourceRollId ?? null,
+              warrantiesPerCut: item.meters ? (item.warrantiesPerCut ?? 1) : null,
               discountTagId: resolved.lines[i].discountTagId,
               discountTagLabel: resolved.lines[i].discountTagLabel,
               tagDiscount: resolved.lines[i].tagDiscount,
@@ -281,7 +312,7 @@ export async function POST(request: Request) {
         items: {
           include: {
             product: true,
-            warrantyRoll: { include: { installations: true } },
+            warrantyRolls: { include: { installations: true } },
           },
         },
         remito: { select: REMITO_SUMMARY_SELECT },
@@ -337,7 +368,8 @@ export async function POST(request: Request) {
       entityId: result.id,
       description:
         `Registró una venta a "${contactName}" por $${result.total}` +
-        (action === "deliver" ? " (confirmada y entregada)" : action === "confirm" ? " (confirmada)" : ""),
+        (action === "deliver" ? " (confirmada y entregada)" : action === "confirm" ? " (confirmada)" : "") +
+        (resolved.overridden ? " — con el escalafón de descuento cambiado a mano" : ""),
       link: `/sales/${result.id}`,
     });
 
