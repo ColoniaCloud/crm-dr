@@ -17,21 +17,29 @@ const SELECT = {
   sku: true,
   listPriceUsd: true,
   promoPriceUsd: true,
+  meterPriceUsd: true,
   stock: true,
   imageUrl: true,
   category: true,
 } as const;
 
-type ConPrecio = { id: string; listPriceUsd: unknown; promoPriceUsd: unknown };
+type ConPrecio = { id: string; listPriceUsd: unknown; promoPriceUsd: unknown; meterPriceUsd: unknown };
 
 /**
  * El POS trabaja en pesos: `price` es el precio en dólares del producto (el
  * promocional si hay, IVA incluido) llevado a la cotización del día. Uno sin precio
  * va en 0, como siempre; la venta lo rechaza (POST /sales).
  */
-function serializeProduct<T extends ConPrecio>({ listPriceUsd, promoPriceUsd, ...product }: T, rate: number) {
+function serializeProduct<T extends ConPrecio>({ listPriceUsd, promoPriceUsd, meterPriceUsd, ...product }: T, rate: number) {
   const precios = { listPriceUsd: positive(Number(listPriceUsd)), promoPriceUsd: positive(Number(promoPriceUsd)) };
-  return { ...product, price: usdToArs(chargePriceUsd(precios), rate) ?? 0 };
+  return {
+    ...product,
+    price: usdToArs(chargePriceUsd(precios), rate) ?? 0,
+    // Pesos por metro lineal (IVA incluido), o null si no se vende por metro.
+    // El POS lo multiplica por los metros del corte: POST /sales recalcula lo
+    // mismo con precioDelCorteArs() y rechaza un precio que no coincida.
+    meterPrice: usdToArs(positive(Number(meterPriceUsd)), rate),
+  };
 }
 
 /**

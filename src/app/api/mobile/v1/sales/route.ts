@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getRecentRates, getUsdRate } from "@/lib/exchange-rate";
 import { chargePriceUsd, round2, usdToArs } from "@/lib/pricing";
+import { precioDelCorteArs, precioDelCorteVale } from "@/lib/corte-precio";
 import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import { requireMobileAuth } from "@/lib/mobile-auth";
 import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
@@ -32,6 +33,15 @@ const saleItemSchema = z.object({
    * un 400 legible. Ver resolveSaleDiscount().
    */
   discountTagId: z.string().nullish(),
+  /**
+   * Venta por metro (mismos campos que POST /api/sales): `meters` es el largo de
+   * cada corte, `sourceRollId` el rollo abierto del que sale, `quantity` la
+   * cantidad de cortes y `unitPrice` el precio de UN corte (metros × el precio
+   * por metro). Ver src/lib/rollo-cortes.ts.
+   */
+  meters: z.number().int().positive().max(1000).optional(),
+  sourceRollId: z.string().min(1).optional(),
+  warrantiesPerCut: z.number().int().min(1).max(50).optional(),
 });
 
 const createSaleSchema = z.object({
@@ -112,6 +122,17 @@ export async function POST(request: Request) {
   // POS no tiene que reimplementar el calculo ni puede salteárselo.
   const { contactId, items, discount: manualDiscount, notes, requiresFactura, taxId } = validation.data;
 
+  for (const item of items) {
+    if (Boolean(item.meters) !== Boolean(item.sourceRollId)) {
+      return withMobileCors(
+        NextResponse.json(
+          { error: "Una línea por metro necesita los metros y el rollo abierto del que se corta." },
+          { status: 400 }
+        )
+      );
+    }
+  }
+
   try {
     // El carrito manda el precio que vio el vendedor al armarlo, y hasta ahora
     // se aceptaba tal cual: un precio cacheado (o un 0 mandado a mano) entraba
@@ -131,7 +152,7 @@ export async function POST(request: Request) {
     const productIds = [...new Set(items.map((i) => i.productId))];
     const catalogo = await prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, name: true, listPriceUsd: true, promoPriceUsd: true },
+      select: { id: true, name: true, listPriceUsd: true, promoPriceUsd: true, meterPriceUsd: true },
     });
     const precioReal = new Map(catalogo.map((p) => [p.id, chargePriceUsd(p)]));
 
@@ -140,7 +161,21 @@ export async function POST(request: Request) {
       if (esperado === undefined) {
         throw new Error("Uno de los productos del carrito ya no existe. Volvé a armarlo.");
       }
-      const nombre = catalogo.find((p) => p.id === item.productId)?.name ?? "un producto";
+      const producto = catalogo.find((p) => p.id === item.productId);
+      const nombre = producto?.name ?? "un producto";
+      if (item.meters) {
+        // Por metro el precio sale del precio por metro, no del de lista; el
+        // rollo entero y el corte son precios aparte (la promoción no toca el del metro).
+        if (precioDelCorteArs(producto?.meterPriceUsd, item.meters, rate) === null) {
+          throw new Error(`"${nombre}" no se vende por metro.`);
+        }
+        if (!precioDelCorteVale(producto?.meterPriceUsd, item.meters, item.unitPrice, rates)) {
+          throw new Error(
+            `El precio por metro de "${nombre}" cambió (ahora $${precioDelCorteArs(producto?.meterPriceUsd, item.meters, rate)!.toLocaleString("es-AR")} por ${item.meters} m). Volvé a agregarlo al carrito.`
+          );
+        }
+        continue;
+      }
       if (esperado === null) {
         throw new Error(`"${nombre}" no tiene precio cargado en el CRM.`);
       }
@@ -168,6 +203,8 @@ export async function POST(request: Request) {
         total: item.quantity * item.unitPrice,
         unitPrice: item.unitPrice,
         discountTagId: item.discountTagId,
+        // Por metro no se aplican escalafones (decisión del 2026-12-11, igual que /api/sales).
+        sinEscalafon: Boolean(item.meters),
       })),
       manualDiscount,
       { allowOverride: role === "ADMIN" || role === "SUPERADMIN" }
@@ -200,6 +237,20 @@ export async function POST(request: Request) {
 
 
     const result = await prisma.$transaction(async (tx) => {
+      // Mismo chequeo que POST /api/sales: el rollo del que se corta tiene que
+      // ser de ese producto y estar abierto. Los metros que le quedan los
+      // controla cortarParaLinea al confirmar, con el rollo bloqueado.
+      for (const item of items) {
+        if (!item.sourceRollId) continue;
+        const rollo = await tx.warrantyRoll.findUnique({
+          where: { id: item.sourceRollId },
+          select: { productId: true, status: true },
+        });
+        if (!rollo || rollo.productId !== item.productId || rollo.status !== "OPEN") {
+          throw new Error("El rollo elegido para cortar no está abierto o no es de ese producto. Volvé a elegirlo.");
+        }
+      }
+
       // If invoicing was requested and a tax id was captured on the spot,
       // keep the contact's record up to date (same free-text `cuit` field
       // the dashboard's sale form reads from/writes to).
@@ -228,6 +279,9 @@ export async function POST(request: Request) {
               quantity: item.quantity,
               unitPrice: item.unitPrice,
               total: item.quantity * item.unitPrice,
+              meters: item.meters ?? null,
+              sourceRollId: item.sourceRollId ?? null,
+              warrantiesPerCut: item.meters ? (item.warrantiesPerCut ?? 1) : null,
               discountTagId: resolved.lines[i].discountTagId,
               discountTagLabel: resolved.lines[i].discountTagLabel,
               tagDiscount: resolved.lines[i].tagDiscount,
