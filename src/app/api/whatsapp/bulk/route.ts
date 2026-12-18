@@ -27,6 +27,8 @@ const schema = z.object({
     .min(1)
     .max(BULK_CHUNK),
   skipExisting: z.boolean().default(true),
+  /** El archivo del encabezado, subido una sola vez con `POST /api/whatsapp/media`: va igual a todos. */
+  media: z.object({ id: z.string().regex(/^\d{5,40}$/), filename: z.string().max(200).optional() }).optional(),
 });
 
 /**
@@ -58,11 +60,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "WhatsApp (Cloud API) no está configurado" }, { status: 503 });
   }
 
-  const { template, recipients, skipExisting } = validation.data;
+  const { template, recipients, skipExisting, media } = validation.data;
 
   try {
     const outcomes = await sendTemplateBatch({
       template,
+      media,
       recipients,
       skipExisting,
       userId: gate.session.user.id,

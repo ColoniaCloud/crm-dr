@@ -179,6 +179,43 @@ describe("sendTemplateBatch", () => {
   });
 });
 
+describe("envío masivo con archivo", () => {
+  const WITH_PDF = {
+    name: "catalogo",
+    language: "es_PE",
+    status: "APPROVED",
+    category: "MARKETING",
+    components: [{ type: "HEADER", format: "DOCUMENT" }, { type: "BODY", text: "Le compartimos el catálogo de Kristall." }],
+  };
+  const media = { id: "1234567890", filename: "catalogo.pdf" };
+  const run = (extra: { media?: typeof media }) =>
+    sendTemplateBatch({
+      template: { name: WITH_PDF.name, language: WITH_PDF.language },
+      recipients: [recipient("51987654321"), recipient("51912345678")],
+      skipExisting: true,
+      userId: "u1",
+      line: LINE,
+      ...extra,
+    });
+
+  beforeEach(() => graph.listTemplates.mockResolvedValue([WITH_PDF]));
+
+  it("manda el mismo PDF, ya subido, a cada destinatario", async () => {
+    const outcomes = await run({ media });
+
+    expect(outcomes.map((o) => o.status)).toEqual(["sent", "sent"]);
+    const header = [{ type: "header", parameters: [{ type: "document", document: media }] }];
+    expect(graph.sendTemplateMessage.mock.calls.map((call) => (call as unknown[])[3])).toEqual([header, header]);
+  });
+
+  it("sin el PDF no llama a Meta y dice qué falta", async () => {
+    const outcomes = await run({});
+
+    expect(outcomes.every((o) => o.status === "failed" && /PDF/.test(o.error))).toBe(true);
+    expect(graph.sendTemplateMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe("reglas del envío masivo", () => {
   it("resolveParams usa el nombre del contacto o el texto fijo", () => {
     expect(resolveParams([{ kind: "name" }, { kind: "text", value: " 9 al 18 de nov " }], "Taller Uno")).toEqual([

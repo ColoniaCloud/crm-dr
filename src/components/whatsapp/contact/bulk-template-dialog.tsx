@@ -25,6 +25,7 @@ import { withLine } from "@/lib/whatsapp/line-url";
 import { fillTemplate } from "@/lib/whatsapp/message-view";
 import { looksLikeWaNumber, peerKey } from "@/lib/whatsapp/peer";
 import type { InboxTemplate } from "@/lib/whatsapp/templates";
+import { MediaField, type UploadedMedia } from "../media-field";
 import { useLineTemplates, useSendLines } from "../send-lines";
 
 export type BulkTarget = {
@@ -60,20 +61,11 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
   const lines = useSendLines();
   const line = lines?.find((l) => l.primary);
   const several = (lines?.length ?? 0) > 1;
-  const { templates: loaded, loading, error: loadError } = useLineTemplates(line?.key, lines !== null);
-  // El envío masivo todavía no adjunta archivos: esas plantillas se listan, pero no se eligen.
-  const templates = useMemo(
-    () =>
-      loaded.map((t) =>
-        t.headerMedia && !t.unsupported
-          ? { ...t, unsupported: "Lleva un PDF o una imagen: el envío masivo todavía no adjunta archivos" }
-          : t
-      ),
-    [loaded]
-  );
+  const { templates, loading, error: loadError } = useLineTemplates(line?.key, lines !== null);
   const [phase, setPhase] = useState<Phase>({ kind: "pick" });
 
   const [sources, setSources] = useState<VariableSource[]>([]);
+  const [media, setMedia] = useState<UploadedMedia | null>(null);
   const [skipExisting, setSkipExisting] = useState(true);
   const [skipContacted, setSkipContacted] = useState(true);
 
@@ -95,7 +87,15 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
   const overLimit = plan.recipients.length > BULK_MAX;
   const sending = phase.kind === "sending";
 
+  // El archivo se sube una vez, por la línea que manda, y va igual a todos. Se compara
+  // el formato por si una subida que seguía en curso terminó con otra plantilla elegida.
+  const attachment = (template: InboxTemplate) =>
+    template.headerMedia && media?.id && media.format === template.headerMedia
+      ? { id: media.id, filename: media.filename }
+      : undefined;
+
   function pick(template: InboxTemplate) {
+    setMedia(null);
     setSources(Array.from({ length: template.variableCount }, () => ({ kind: "name" as const })));
     setPhase({ kind: "configure", template });
   }
@@ -124,6 +124,7 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
           body: JSON.stringify({
             template: { name: template.name, language: template.language },
             skipExisting,
+            media: attachment(template),
             recipients: batch.map((r) => ({
               peer: r.peer,
               name: r.name,
@@ -167,7 +168,7 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && !sending && onClose()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Enviar plantilla a {targets.length} contactos</DialogTitle>
           <DialogDescription>
@@ -221,10 +222,28 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
         {phase.kind === "configure" && (
           <>
             <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-sm">
+              {phase.template.headerMedia && (
+                <p className="mb-2 flex items-center gap-1.5 rounded-md bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">
+                  <FileText className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    {media?.filename ?? (phase.template.headerMedia === "DOCUMENT" ? "PDF adjunto" : "Imagen adjunta")}
+                  </span>
+                </p>
+              )}
               {phase.template.header && <p className="mb-1 font-semibold">{phase.template.header}</p>}
               {preview}
               {phase.template.footer && <p className="mt-2 text-xs text-muted-foreground">{phase.template.footer}</p>}
             </div>
+
+            {phase.template.headerMedia && (
+              <div className="space-y-1">
+                <Label htmlFor="bulk-media">
+                  {phase.template.headerMedia === "DOCUMENT" ? "PDF adjunto" : "Imagen adjunta"}
+                </Label>
+                <MediaField id="bulk-media" format={phase.template.headerMedia} purpose="send" line={line?.key} value={media} onChange={setMedia} />
+                <p className="text-xs text-muted-foreground">El mismo archivo les llega a todos.</p>
+              </div>
+            )}
 
             {sources.length > 0 && (
               <div className="space-y-3">
@@ -311,7 +330,12 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
               </Button>
               <Button
                 onClick={() => void run(phase.template)}
-                disabled={plan.recipients.length === 0 || overLimit || !variablesComplete(sources)}
+                disabled={
+                  plan.recipients.length === 0 ||
+                  overLimit ||
+                  !variablesComplete(sources) ||
+                  Boolean(phase.template.headerMedia && !attachment(phase.template))
+                }
               >
                 <Send />
                 Enviar a {plan.recipients.length}

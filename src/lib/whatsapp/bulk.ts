@@ -21,6 +21,8 @@ const log = createLogger("lib/whatsapp/bulk");
  */
 export async function sendTemplateBatch(args: {
   template: { name: string; language: string };
+  /** El PDF o la imagen del encabezado, ya subido a Meta por el número de `line`. El mismo para todos. */
+  media?: { id: string; filename?: string };
   recipients: BulkRecipient[];
   skipExisting: boolean;
   userId: string;
@@ -43,7 +45,7 @@ export async function sendTemplateBatch(args: {
 
       await sendToPeer(
         peer,
-        { kind: "template", name: args.template.name, language: args.template.language, params: recipient.params },
+        { kind: "template", name: args.template.name, language: args.template.language, params: recipient.params, media: args.media },
         args.userId,
         args.line
       );
