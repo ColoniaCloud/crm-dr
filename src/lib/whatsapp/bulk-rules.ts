@@ -30,6 +30,22 @@ export type BulkOutcome =
 /** Qué valor lleva cada variable de la plantilla. */
 export type VariableSource = { kind: "name" } | { kind: "text"; value: string };
 
+/**
+ * Qué lleva cada variable al elegir una plantilla. Solo la primera arranca con el
+ * nombre del contacto (en casi todas las plantillas es el saludo: «Hola {{1}}»);
+ * las demás piden un texto a propósito. Si todas arrancaran en «nombre», una
+ * plantilla de dos variables saldría con el nombre repetido, y nadie lo eligió.
+ */
+export function defaultSources(variableCount: number): VariableSource[] {
+  return Array.from({ length: variableCount }, (_, i): VariableSource => (i === 0 ? { kind: "name" } : { kind: "text", value: "" }));
+}
+
+/** Los números (desde 1) de las variables que llevan el nombre, cuando son más de una; si no, vacío. */
+export function repeatedNameVariables(sources: VariableSource[]): number[] {
+  const withName = sources.flatMap((s, i) => (s.kind === "name" ? [i + 1] : []));
+  return withName.length > 1 ? withName : [];
+}
+
 /** Resuelve las variables de una plantilla para un destinatario. */
 export function resolveParams(sources: VariableSource[], recipientName: string): string[] {
   return sources.map((s) => (s.kind === "name" ? recipientName.trim() || "-" : s.value.trim()));

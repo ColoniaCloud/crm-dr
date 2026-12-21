@@ -15,6 +15,8 @@ import {
   BULK_MAX_CONSECUTIVE_FAILURES,
   chunk,
   dedupeByPeer,
+  defaultSources,
+  repeatedNameVariables,
   resolveParams,
   tally,
   variablesComplete,
@@ -96,7 +98,7 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
 
   function pick(template: InboxTemplate) {
     setMedia(null);
-    setSources(Array.from({ length: template.variableCount }, () => ({ kind: "name" as const })));
+    setSources(defaultSources(template.variableCount));
     setPhase({ kind: "configure", template });
   }
 
@@ -279,6 +281,13 @@ export function BulkTemplateDialog({ targets, onFinished, onClose }: Props) {
                     </div>
                   </div>
                 ))}
+                {repeatedNameVariables(sources).length > 0 && (
+                  <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                    El nombre de cada contacto va a salir repetido: lo llevan las variables{" "}
+                    {repeatedNameVariables(sources).map((n) => `{{${n}}}`).join(" y ")}. Si no es lo que querés, destildá «Nombre»
+                    en una de ellas y escribí el texto.
+                  </p>
+                )}
               </div>
             )}
 

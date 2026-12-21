@@ -28,6 +28,8 @@ import { sendTemplateBatch } from "@/lib/whatsapp/bulk";
 import {
   chunk,
   dedupeByPeer,
+  defaultSources,
+  repeatedNameVariables,
   resolveParams,
   tally,
   variablesComplete,
@@ -230,6 +232,21 @@ describe("reglas del envío masivo", () => {
     expect(variablesComplete([{ kind: "name" }])).toBe(true);
     expect(variablesComplete([{ kind: "text", value: "  " }])).toBe(false);
     expect(variablesComplete([{ kind: "name" }, { kind: "text", value: "x" }])).toBe(true);
+  });
+
+  it("defaultSources: solo la primera variable arranca con el nombre, así no sale repetido", () => {
+    expect(defaultSources(0)).toEqual([]);
+    expect(defaultSources(1)).toEqual([{ kind: "name" }]);
+    expect(defaultSources(2)).toEqual([{ kind: "name" }, { kind: "text", value: "" }]);
+    // Con las variables vacías todavía no se puede enviar: hay que completarlas a propósito.
+    expect(variablesComplete(defaultSources(2))).toBe(false);
+    expect(resolveParams(defaultSources(1), "Taller Uno")).toEqual(["Taller Uno"]);
+  });
+
+  it("repeatedNameVariables avisa cuando más de una variable lleva el nombre", () => {
+    expect(repeatedNameVariables([{ kind: "name" }])).toEqual([]);
+    expect(repeatedNameVariables([{ kind: "name" }, { kind: "text", value: "x" }])).toEqual([]);
+    expect(repeatedNameVariables([{ kind: "name" }, { kind: "name" }, { kind: "text", value: "x" }])).toEqual([1, 2]);
   });
 
   it("dedupeByPeer deja uno por número y cuenta los repetidos", () => {
