@@ -6,6 +6,9 @@ import { logOperatorAction, notifyAdmins, escapeHtml } from "@/lib/notifications
 import { createLogger } from "@/lib/logger";
 import { resolveResellerId, RESELLER_SUMMARY_SELECT } from "@/lib/subclients";
 import { templateFilterWhere } from "@/lib/whatsapp/template-tags";
+import { contactSearchConditions } from "@/lib/contact-search";
+import { createdAtOrder, parsePageParams } from "@/lib/list-params";
+import { contactIdsWithBalance, getClientTotals } from "@/lib/account";
 const log = createLogger("api/clients");
 
 export async function GET(request: Request) {
@@ -26,26 +29,11 @@ export async function GET(request: Request) {
     const myClients = searchParams.get("myClients");
     // "none" = clientes directos de Kristall; un id = subclientes de ese revendedor.
     const resellerFilter = searchParams.get("resellerId");
-    const sortDate = searchParams.get("sortDate");
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-    const limitParam = searchParams.get("limit");
-    const isAll = limitParam === "all";
-    const limit = isAll
-      ? undefined
-      : Math.min(100, Math.max(1, parseInt(limitParam || "30", 10)));
+    const { page, limit, skip } = parsePageParams(searchParams);
 
     const where: Prisma.ContactWhereInput = { type: "CLIENT" as const };
-
-    if (search) {
-      where.OR = [
-        { firstName: { contains: search } },
-        { lastName: { contains: search } },
-        { company: { contains: search } },
-        { email: { contains: search } },
-        { phone: { contains: search } },
-        { whatsapp: { contains: search } },
-      ];
-    }
+    // Condiciones que se suman con AND: la búsqueda (una por palabra) y, más abajo, el saldo.
+    const and: Prisma.ContactWhereInput[] = contactSearchConditions(search);
     if (city) where.city = { contains: city };
     if (state) where.state = state;
     if (sector) where.sector = sector;
@@ -69,9 +57,14 @@ export async function GET(request: Request) {
       where.assignedToId = session.user.id;
     }
 
-    // El filtro de balance se aplica después de obtener los datos, ya que depende de los pagos y ventas
-    const validSort: "asc" | "desc" = sortDate === "asc" ? "asc" : "desc";
-    const orderBy = { createdAt: validSort };
+    // «Con saldo» se decide ANTES de paginar: se piden los ids de quienes deben (el mismo cálculo que la
+    // cuenta corriente) y la consulta se limita a ellos. Filtrar después de la página dejaba el total y las
+    // páginas mal, y páginas vacías.
+    if (withBalance === "1") and.push({ id: { in: await contactIdsWithBalance() } });
+    if (and.length > 0) where.AND = and;
+
+    // Con el id de desempate: sin él, las fichas de una misma importación se repiten o faltan entre páginas.
+    const orderBy = createdAtOrder(searchParams.get("sortDate"));
 
     const minimal = searchParams.get("minimal") === "true";
     if (minimal) {
@@ -89,8 +82,8 @@ export async function GET(request: Request) {
           discountTag: { select: { id: true, code: true, name: true, type: true, value: true, active: true } },
         },
         orderBy,
-        skip: isAll ? undefined : (page - 1) * (limit ?? 30),
-        take: isAll ? undefined : limit,
+        skip,
+        take: limit,
       });
       return NextResponse.json({ clients });
     }
@@ -98,15 +91,13 @@ export async function GET(request: Request) {
     const [clients, total, distinctStates] = await Promise.all([
       prisma.contact.findMany({
         where,
-        take: isAll ? undefined : limit,
-        skip: isAll ? undefined : (page - 1) * (limit ?? 30),
+        take: limit,
+        skip,
         include: {
           assignedTo: {
             select: { id: true, name: true },
           },
           reseller: { select: RESELLER_SUMMARY_SELECT },
-          sales: { select: { total: true } },
-          payments: { select: { amount: true } },
           tags: {
             include: { tag: true },
           },
@@ -131,25 +122,19 @@ export async function GET(request: Request) {
         })
       : [];
 
-    let result = clients.map(({ sales, payments, ...c }) => {
-      const totalPurchases = sales.reduce((sum, s) => sum + Number(s.total), 0);
-      const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
-      return {
-        ...c,
-        totalPurchases,
-        balance: totalPurchases - totalPaid,
-      };
+    // Compras y saldo de la página, con el mismo cálculo que la cuenta corriente (lib/account.ts):
+    // sin ventas anuladas y con los ajustes. Antes se sumaba a mano acá, sin esas dos reglas.
+    const totals = await getClientTotals(clients.map((c) => c.id));
+    const result = clients.map((c) => {
+      const t = totals.get(c.id);
+      return { ...c, totalPurchases: t?.purchases ?? 0, balance: t?.balance ?? 0 };
     });
-
-    if (withBalance === "1") {
-      result = result.filter((c) => (c.balance ?? 0) > 0);
-    }
 
     return NextResponse.json({
       clients: result,
       total,
       page,
-      totalPages: Math.ceil(total / (limit ?? 30)),
+      totalPages: limit ? Math.ceil(total / limit) : 1,
       states: distinctStates.map((s) => s.state).filter(Boolean),
       cities: distinctCities.map((c) => c.city).filter(Boolean),
     });

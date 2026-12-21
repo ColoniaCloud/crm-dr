@@ -145,6 +145,8 @@ export default function ClientsPage() {
   const [allStates, setAllStates] = useState<string[]>([]);
   const [allCities, setAllCities] = useState<string[]>([]);
   const prevFilterKeyRef = useRef("");
+  // Número del último pedido de la lista: una respuesta vieja que llega tarde no pisa a la nueva.
+  const fetchSeqRef = useRef(0);
 
   // Tags
   const [allTags, setAllTags] = useState<TagDef[]>([]);
@@ -208,6 +210,7 @@ export default function ClientsPage() {
 
   // ── Fetch ─────────────────────────────────────────────────────────────────
   async function fetchClients() {
+    const seq = ++fetchSeqRef.current;
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -230,15 +233,18 @@ export default function ClientsPage() {
       const res = await fetch(`/api/clients?${params}`);
       if (!res.ok) throw new Error("Error al cargar clientes");
       const data = await res.json();
+      if (seq !== fetchSeqRef.current) return; // salió otro pedido después: esta respuesta ya no vale
       setClients(data.clients);
       setTotalPages(data.totalPages);
       setTotalClients(data.total);
+      // Si la página pedida ya no existe (se borró el último de la última página, o los resultados bajaron), vuelve a la última.
+      if (page > Math.max(1, data.totalPages)) setPage(Math.max(1, data.totalPages));
       if (data.states) setAllStates(data.states);
       if (data.cities) setAllCities(data.cities);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error desconocido");
+      if (seq === fetchSeqRef.current) setError(err instanceof Error ? err.message : "Error desconocido");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }
 
@@ -275,15 +281,20 @@ export default function ClientsPage() {
     } catch {}
   }, [filtersReady, search, filterSector, filterHasAddress, filterWithBalance, filterReseller, filterTagId, filterState, filterCity, filterWaTemplate, filterWaTemplateMode, sortDate, myClients, page]);
 
-  // Reset page when filters change
+  // Carga la lista una vez restaurados los filtros. Si lo que cambió es un filtro y se estaba en la página 2
+  // o más, primero vuelve a la 1 y recién entonces pide (el cambio de página vuelve a disparar este efecto):
+  // antes salían dos pedidos, uno con el filtro nuevo y la página vieja, que podía llegar último y vaciar la lista.
   useEffect(() => {
     if (!filtersReady) return;
     const key = `${search}|${filterSector}|${filterHasAddress}|${filterWithBalance}|${filterReseller}|${filterTagId}|${filterState}|${filterCity}|${filterWaTemplate}|${filterWaTemplateMode}|${sortDate}|${myClients}`;
-    if (prevFilterKeyRef.current && prevFilterKeyRef.current !== key) setPage(1);
+    const filterChanged = prevFilterKeyRef.current !== "" && prevFilterKeyRef.current !== key;
     prevFilterKeyRef.current = key;
-  }, [filtersReady, search, filterSector, filterHasAddress, filterWithBalance, filterReseller, filterTagId, filterState, filterCity, filterWaTemplate, filterWaTemplateMode, sortDate, myClients]);
-
-  useEffect(() => { if (filtersReady) fetchClients(); }, [filtersReady, search, page, filterSector, filterHasAddress, filterWithBalance, filterReseller, filterTagId, filterState, filterCity, filterWaTemplate, filterWaTemplateMode, sortDate, myClients]);
+    if (filterChanged && page !== 1) {
+      setPage(1);
+      return;
+    }
+    fetchClients();
+  }, [filtersReady, search, page, filterSector, filterHasAddress, filterWithBalance, filterReseller, filterTagId, filterState, filterCity, filterWaTemplate, filterWaTemplateMode, sortDate, myClients]);
 
   // Las plantillas que ya se le mandaron a alguna ficha (las borradas no): las opciones del filtro
   useEffect(() => {

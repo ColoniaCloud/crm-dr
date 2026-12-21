@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { logOperatorAction } from "@/lib/notifications";
 import { createLogger } from "@/lib/logger";
+import { contactSearchConditions } from "@/lib/contact-search";
+import { createdAtOrder, parsePageParams } from "@/lib/list-params";
 const log = createLogger("api/installers");
 
 export async function GET(request: Request) {
@@ -15,19 +17,13 @@ export async function GET(request: Request) {
     const search = searchParams.get("search");
     const country = searchParams.get("country");
     const hasLocal = searchParams.get("hasLocal");
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "30", 10)));
+    const { page, limit, skip } = parsePageParams(searchParams);
 
     const where: Prisma.ContactWhereInput = { type: "INSTALLER" as const };
 
-    if (search) {
-      where.OR = [
-        { firstName: { contains: search } },
-        { lastName: { contains: search } },
-        { phone: { contains: search } },
-        { email: { contains: search } },
-      ];
-    }
+    // Cada palabra tiene que aparecer en algún campo, incluida la empresa (ver lib/contact-search.ts).
+    const searchConditions = contactSearchConditions(search);
+    if (searchConditions.length > 0) where.AND = searchConditions;
     if (country) where.installerCountry = country;
     if (hasLocal === "true") where.hasLocalStore = true;
     if (hasLocal === "false") where.hasLocalStore = false;
@@ -35,8 +31,8 @@ export async function GET(request: Request) {
     const [installers, total] = await Promise.all([
       prisma.contact.findMany({
         where,
-        orderBy: { createdAt: "desc" },
-        skip: (page - 1) * limit,
+        orderBy: createdAtOrder(null),
+        skip,
         take: limit,
       }),
       prisma.contact.count({ where }),
@@ -46,7 +42,7 @@ export async function GET(request: Request) {
       installers,
       total,
       page,
-      totalPages: Math.ceil(total / limit),
+      totalPages: limit ? Math.ceil(total / limit) : 1,
     });
   } catch (error) {
     log.error({ err: error }, "Error fetching installers");

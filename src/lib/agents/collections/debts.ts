@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { getClientTotals } from "@/lib/account";
 import { calendarDaysBetween, formatLocalDate } from "@/lib/agents/schedule";
 import {
   activeSteps,
@@ -163,33 +164,13 @@ export async function computeDebts(config: CollectionsConfig, now: Date = new Da
 }
 
 /**
- * Saldo de la cuenta corriente por contacto: ventas no anuladas − pagos +
- * ajustes (las notas de crédito entran como ajustes negativos). Es la misma
- * cuenta que `getClientBalance`, hecha de una vez para todos los contactos.
+ * Saldo de la cuenta corriente por contacto (ventas no anuladas − pagos +
+ * ajustes). El cálculo vive en `getClientTotals` (lib/account.ts), el mismo que
+ * usa `getClientBalance`; acá solo se arma el mapa id → saldo.
  */
 async function accountBalances(contactIds: string[]): Promise<Map<string, number>> {
-  const [ventas, pagos, ajustes] = await Promise.all([
-    prisma.sale.groupBy({
-      by: ["contactId"],
-      where: { contactId: { in: contactIds }, status: { not: "CANCELLED" } },
-      _sum: { total: true },
-    }),
-    prisma.payment.groupBy({
-      by: ["contactId"],
-      where: { contactId: { in: contactIds }, sale: { status: { not: "CANCELLED" } } },
-      _sum: { amount: true },
-    }),
-    prisma.accountAdjustment.groupBy({
-      by: ["contactId"],
-      where: { contactId: { in: contactIds } },
-      _sum: { amount: true },
-    }),
-  ]);
-  const saldo = new Map<string, number>();
-  for (const v of ventas) saldo.set(v.contactId, Number(v._sum.total ?? 0));
-  for (const p of pagos) saldo.set(p.contactId, (saldo.get(p.contactId) ?? 0) - Number(p._sum.amount ?? 0));
-  for (const a of ajustes) saldo.set(a.contactId, (saldo.get(a.contactId) ?? 0) + Number(a._sum.amount ?? 0));
-  return saldo;
+  const totals = await getClientTotals(contactIds);
+  return new Map([...totals].map(([id, t]) => [id, t.balance]));
 }
 
 export function dedupeKeyFor(debt: Debt): string | null {

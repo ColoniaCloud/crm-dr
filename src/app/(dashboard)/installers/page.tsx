@@ -133,7 +133,9 @@ export default function InstallersPage() {
     return i ? `${i.firstName} ${i.lastName}` : "";
   }, [installers, deleteId]);
 
+  const fetchSeqRef = useRef(0);
   async function fetchInstallers() {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -145,13 +147,14 @@ export default function InstallersPage() {
       const res = await fetch(`/api/installers?${params}`);
       if (!res.ok) throw new Error("Error al cargar");
       const data = await res.json();
+      if (seq !== fetchSeqRef.current) return; // salió otro pedido después: esta respuesta ya no vale
       setInstallers(data.installers);
       setTotalPages(data.totalPages);
       setTotal(data.total);
     } catch {
       // silent
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }
 

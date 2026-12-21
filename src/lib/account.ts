@@ -295,18 +295,55 @@ export async function getPendingSales(
     .filter((s) => s.remaining > 0);
 }
 
+/** Lo que suma la cuenta corriente de un contacto. El saldo es `compras - pagos + ajustes`. */
+export interface ClientTotals {
+  /** Ventas no anuladas. */
+  purchases: number;
+  /** Pagos de ventas no anuladas. */
+  paid: number;
+  /** Notas de débito (+) y de crédito, condonaciones (−). */
+  adjustments: number;
+  balance: number;
+}
+
+/**
+ * Cuenta corriente de varios contactos de una vez (o de todos, sin `contactIds`),
+ * en tres consultas agrupadas. Es EL cálculo del saldo: `getClientBalance`, el
+ * listado de Clientes (columna y filtro «Con saldo») y el agente de cobranzas
+ * pasan por acá. Un contacto sin movimientos no aparece en el mapa.
+ */
+export async function getClientTotals(contactIds?: string[]): Promise<Map<string, ClientTotals>> {
+  const totals = new Map<string, ClientTotals>();
+  if (contactIds && contactIds.length === 0) return totals;
+  const delContacto = contactIds ? { contactId: { in: contactIds } } : {};
+
+  const [ventas, pagos, ajustes] = await Promise.all([
+    prisma.sale.groupBy({ by: ["contactId"], where: { ...delContacto, ...DEUDA_EXCLUIDA }, _sum: { total: true } }),
+    prisma.payment.groupBy({ by: ["contactId"], where: { ...delContacto, sale: DEUDA_EXCLUIDA }, _sum: { amount: true } }),
+    prisma.accountAdjustment.groupBy({ by: ["contactId"], where: delContacto, _sum: { amount: true } }),
+  ]);
+
+  const of = (id: string): ClientTotals => {
+    let t = totals.get(id);
+    if (!t) totals.set(id, (t = { purchases: 0, paid: 0, adjustments: 0, balance: 0 }));
+    return t;
+  };
+  for (const v of ventas) of(v.contactId).purchases = Number(v._sum.total ?? 0);
+  for (const p of pagos) of(p.contactId).paid = Number(p._sum.amount ?? 0);
+  for (const a of ajustes) of(a.contactId).adjustments = Number(a._sum.amount ?? 0);
+  for (const t of totals.values()) t.balance = round2(t.purchases - t.paid + t.adjustments);
+  return totals;
+}
+
+/** Los contactos con saldo pendiente (> 0), para filtrar una lista ANTES de paginarla. */
+export async function contactIdsWithBalance(): Promise<string[]> {
+  const totals = await getClientTotals();
+  return [...totals].filter(([, t]) => t.balance > 0).map(([id]) => id);
+}
+
 /** Saldo pendiente de un contacto. Atajo para cuando no hace falta el extracto entero. */
 export async function getClientBalance(contactId: string): Promise<number> {
-  const [sales, payments, adjustments] = await Promise.all([
-    prisma.sale.aggregate({ where: { contactId, ...DEUDA_EXCLUIDA }, _sum: { total: true } }),
-    prisma.payment.aggregate({ where: { contactId, sale: DEUDA_EXCLUIDA }, _sum: { amount: true } }),
-    prisma.accountAdjustment.aggregate({ where: { contactId }, _sum: { amount: true } }),
-  ]);
-  return round2(
-    Number(sales._sum.total ?? 0) -
-      Number(payments._sum.amount ?? 0) +
-      Number(adjustments._sum.amount ?? 0)
-  );
+  return (await getClientTotals([contactId])).get(contactId)?.balance ?? 0;
 }
 
 // ─── Planes de cuotas ────────────────────────────────────────────────────────

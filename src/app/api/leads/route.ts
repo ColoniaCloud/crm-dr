@@ -5,6 +5,8 @@ import { auth } from "@/lib/auth";
 import { logOperatorAction, notifyAdmins, escapeHtml } from "@/lib/notifications";
 import { createLogger } from "@/lib/logger";
 import { templateFilterWhere } from "@/lib/whatsapp/template-tags";
+import { contactSearchConditions } from "@/lib/contact-search";
+import { createdAtOrder, parsePageParams } from "@/lib/list-params";
 const log = createLogger("api/leads");
 
 export async function GET(request: Request) {
@@ -17,26 +19,13 @@ export async function GET(request: Request) {
     const search = searchParams.get("search");
     const city = searchParams.get("city");
     const state = searchParams.get("state");
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-    const limitParam = searchParams.get("limit");
-    const isAll = limitParam === "all";
-    const limit = isAll
-      ? undefined
-      : Math.min(100, Math.max(1, parseInt(limitParam || "30", 10)));
+    const { page, limit, skip } = parsePageParams(searchParams);
 
     const where: Prisma.ContactWhereInput = { type: "LEAD" as const };
 
-    if (search) {
-      where.OR = [
-        { id: { contains: search } },
-        { firstName: { contains: search } },
-        { lastName: { contains: search } },
-        { company: { contains: search } },
-        { email: { contains: search } },
-        { phone: { contains: search } },
-        { whatsapp: { contains: search } },
-      ];
-    }
+    // Cada palabra tiene que aparecer en algún campo (ver lib/contact-search.ts).
+    const searchConditions = contactSearchConditions(search);
+    if (searchConditions.length > 0) where.AND = searchConditions;
     if (city) where.city = { contains: city };
     if (state) where.state = state;
     const neighborhoodFilter = searchParams.get("neighborhood");
@@ -74,9 +63,8 @@ export async function GET(request: Request) {
     }
 
     // Ordenamiento por fecha
-    const sortDate = searchParams.get("sortDate");
-    const validSort: "asc" | "desc" = sortDate === "asc" ? "asc" : "desc";
-    const orderBy = { createdAt: validSort };
+    // Con el id de desempate: sin él, las fichas de una misma importación se repiten o faltan entre páginas.
+    const orderBy = createdAtOrder(searchParams.get("sortDate"));
 
     const minimal = searchParams.get("minimal") === "true";
     if (minimal) {
@@ -94,8 +82,8 @@ export async function GET(request: Request) {
           discountTag: { select: { id: true, code: true, name: true, type: true, value: true, active: true } },
         },
         orderBy,
-        skip: isAll ? undefined : (page - 1) * (limit ?? 30),
-        take: isAll ? undefined : limit,
+        skip,
+        take: limit,
       });
       return NextResponse.json({ leads });
     }
@@ -112,8 +100,8 @@ export async function GET(request: Request) {
           },
         },
         orderBy,
-        skip: isAll ? undefined : (page - 1) * (limit ?? 30),
-        take: isAll ? undefined : limit,
+        skip,
+        take: limit,
       }),
       prisma.contact.count({ where }),
       prisma.contact.findMany({
@@ -147,7 +135,7 @@ export async function GET(request: Request) {
       leads,
       total,
       page,
-      totalPages: Math.ceil(total / (limit ?? 30)),
+      totalPages: limit ? Math.ceil(total / limit) : 1,
       states: distinctStates.map((s) => s.state).filter(Boolean),
       cities: distinctCities.map((c) => c.city).filter(Boolean),
       neighborhoods: distinctNeighborhoods.map((n) => n.neighborhood).filter(Boolean),
