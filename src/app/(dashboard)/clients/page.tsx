@@ -46,7 +46,7 @@ import {
 } from "@/components/filters/list-filters";
 import { useBulkSelection } from "@/hooks/use-bulk-selection";
 import { BulkTemplateDialog, type BulkTarget } from "@/components/whatsapp/contact/bulk-template-dialog";
-import { BulkSelectionBar } from "@/components/whatsapp/contact/bulk-selection-bar";
+import { BulkNoSelectableNote, BulkSelectionBar } from "@/components/whatsapp/contact/bulk-selection-bar";
 import { canUseWhatsApp } from "@/lib/whatsapp/access";
 
 // ── WhatsApp SVG ──────────────────────────────────────────────────────────────
@@ -306,6 +306,8 @@ export default function ClientsPage() {
   const clientsWithEmail = clients.filter((c) => !!c.email);
   // Solo se puede tildar (y mandarle plantilla) a quien tiene WhatsApp cargado.
   const selectableForBulk = canBulk ? visibleClients.filter((c) => !!c.whatsapp) : [];
+  // Tildados que no están en la lista de ahora (quedaron de otro filtro o página): hay que verlos para no mandarles sin querer.
+  const hiddenSelected = [...selected.keys()].filter((id) => !visibleClients.some((c) => c.id === id)).length;
 
   /** Tras el envío masivo, lo alcanzado sale de la selección (acá no hay "contactado" que marcar: es un cliente, no un lead). */
   function handleBulkFinished(reachedIds: string[]) {
@@ -934,6 +936,7 @@ export default function ClientsPage() {
             {/* ── Envío masivo de WhatsApp ── */}
             <BulkSelectionBar
               count={selected.size}
+              hidden={hiddenSelected}
               onClear={clearSelection}
               onSend={() =>
                 setBulkTargets(
@@ -945,6 +948,7 @@ export default function ClientsPage() {
                 )
               }
             />
+            {canBulk && <BulkNoSelectableNote visible={visibleClients.length} selectable={selectableForBulk.length} />}
 
             {/* ── Vista móvil ── */}
             <div className="md:hidden space-y-2">
@@ -1008,7 +1012,11 @@ export default function ClientsPage() {
                           onCheckedChange={() => toggleAll(selectableForBulk)}
                           disabled={selectableForBulk.length === 0}
                           aria-label="Elegir todos los de la lista que tienen WhatsApp"
-                          title="Elegir todos los de la lista que tienen WhatsApp"
+                          title={
+                            selectableForBulk.length === 0
+                              ? "Ninguno de esta lista tiene el WhatsApp cargado (solo teléfono)"
+                              : `Elegir los ${selectableForBulk.length} de la lista que tienen WhatsApp cargado${selectableForBulk.length < visibleClients.length ? ` (los otros ${visibleClients.length - selectableForBulk.length} solo tienen teléfono)` : ""}`
+                          }
                         />
                       )}
                     </TableHead>
@@ -1042,6 +1050,14 @@ export default function ClientsPage() {
                               onClick={(e) => toggle(client, e.shiftKey, selectableForBulk)}
                               aria-label={`Elegir a ${client.company || `${client.firstName} ${client.lastName}`} para el envío masivo`}
                             />
+                          )}
+                          {canBulk && !client.whatsapp && (
+                            <span
+                              className="flex h-4 w-4 items-center justify-center text-xs text-muted-foreground"
+                              title={client.phone ? "Solo tiene teléfono: no entra en el envío masivo" : "Sin WhatsApp ni teléfono"}
+                            >
+                              –
+                            </span>
                           )}
                         </TableCell>
                         <TableCell className="p-1 w-9">
@@ -1162,8 +1178,11 @@ export default function ClientsPage() {
                             <WhatsAppTrigger contactId={client.id}
                               number={waRaw!}
                               name={client.company || `${client.firstName} ${client.lastName}`.trim()}
-                              className="inline-flex items-center gap-1.5 text-sm text-[#25d366] hover:text-[#25d366]/80 transition-colors whitespace-nowrap"
-                              title="WhatsApp"
+                              className={cn(
+                                "inline-flex items-center gap-1.5 text-sm transition-colors whitespace-nowrap",
+                                client.whatsapp || !canBulk ? "text-[#25d366] hover:text-[#25d366]/80" : "text-muted-foreground hover:text-foreground"
+                              )}
+                              title={client.whatsapp || !canBulk ? "WhatsApp" : "Solo teléfono: no entra en el envío masivo"}
                             >
                               <WhatsAppIcon size={13} />
                               <span>{waRaw}</span>
