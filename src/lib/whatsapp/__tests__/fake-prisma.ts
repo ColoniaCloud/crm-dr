@@ -194,10 +194,17 @@ export const fakePrisma = {
     lastSeen: new Date(),
   })),
   contact: new FakeTable([], () => ({ deletedAt: null })),
+  whatsAppAssistantMessage: new FakeTable(["wamid"], () => ({
+    replyWamid: null,
+    repliedAt: null,
+    replyError: null,
+    createdAt: new Date(),
+  })),
 };
 
 export function resetFakePrisma(): void {
   fakePrisma.whatsAppCloudMessage.reset();
   fakePrisma.whatsAppCloudContact.reset();
   fakePrisma.contact.reset();
+  fakePrisma.whatsAppAssistantMessage.reset();
 }
