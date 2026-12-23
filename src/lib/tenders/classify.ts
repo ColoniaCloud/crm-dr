@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { aiAvailable, anthropic } from "@/lib/agents/llm";
@@ -19,8 +20,14 @@ const log = createLogger("lib/tenders/classify");
  */
 
 const MODEL = "claude-haiku-5-5";
-const BATCH = 25;
+const BATCH = 15;
 const TIMEOUT_MS = 60_000;
+/**
+ * Haiku 5.5 piensa antes de contestar y ese pensamiento cuenta dentro de
+ * `max_tokens`: con 4000 el JSON llegaba cortado ("Unterminated string") y se
+ * perdía la tanda entera. Con margen de sobra y esfuerzo bajo alcanza.
+ */
+const MAX_TOKENS = 16_000;
 
 
 export type Relevance = "HIGH" | "MAYBE" | "NO";
@@ -73,8 +80,7 @@ export async function classifyProcesses(inputs: ClassifyInput[]): Promise<Map<st
     return out;
   }
 
-  for (let i = 0; i < inputs.length; i += BATCH) {
-    const batch = inputs.slice(i, i + BATCH);
+  const classifyBatch = async (batch: ClassifyInput[]): Promise<void> => {
     const body = batch
       .map((p) =>
         [
@@ -92,13 +98,14 @@ export async function classifyProcesses(inputs: ClassifyInput[]): Promise<Map<st
       const res = await anthropic().messages.parse(
         {
           model: MODEL,
-          max_tokens: 4000,
-          output_config: { format: zodOutputFormat(schema) },
+          max_tokens: MAX_TOKENS,
+          output_config: { effort: "low", format: zodOutputFormat(schema) },
           system: SYSTEM,
           messages: [{ role: "user", content: `<procesos>\n${body}\n</procesos>` }],
         },
         { timeout: TIMEOUT_MS, maxRetries: 1 }
       );
+      if (res.stop_reason !== "end_turn") throw new Error(`La IA terminó con stop_reason=${res.stop_reason}`);
       const items = res.parsed_output?.items ?? [];
       for (const item of items) {
         if (!batch.some((p) => p.key === item.key)) continue;
@@ -111,9 +118,23 @@ export async function classifyProcesses(inputs: ClassifyInput[]): Promise<Map<st
       }
       batch.filter((p) => !out.has(p.key)).forEach(fallback("Sin clasificar: la IA no devolvió este proceso."));
     } catch (err) {
+      // Una tanda que vuelve cortada o ilegible se parte en dos y se reintenta,
+      // así un proceso raro no deja sin clasificar a los demás. Si la API está
+      // caída (error HTTP o de conexión) no se reintenta: sería esperar de más.
+      if (batch.length > 1 && !(err instanceof Anthropic.APIError)) {
+        log.warn({ err, size: batch.length }, "Falló una tanda de clasificación; se reintenta en dos mitades");
+        const half = Math.ceil(batch.length / 2);
+        await classifyBatch(batch.slice(0, half));
+        await classifyBatch(batch.slice(half));
+        return;
+      }
       log.error({ err }, "Falló la clasificación de licitaciones");
       batch.forEach(fallback("Sin clasificar: la IA no respondió en esta corrida."));
     }
+  };
+
+  for (let i = 0; i < inputs.length; i += BATCH) {
+    await classifyBatch(inputs.slice(i, i + BATCH));
   }
   return out;
 }

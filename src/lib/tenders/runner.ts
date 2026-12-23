@@ -37,6 +37,8 @@ const log = createLogger("lib/tenders/runner");
 /** Una corrida colgada (el proceso se reinició a la mitad) deja de bloquear después de esto. */
 const STALE_RUN_MS = 2 * 60 * 60 * 1000;
 const MAX_DETAILS_PER_RUN = 80;
+/** Largo de la columna `processNumber` en `tender_opportunities` (schema.prisma). */
+const PROCESS_NUMBER_MAX = 120;
 /**
  * Hasta dónde para atrás se guardan los procesos resueltos. El buscador de
  * COMPR.AR trae procesos de 2016 en adelante: para saber quién compra láminas
@@ -316,7 +318,21 @@ async function executeRun(runId: string, codes: string[], terms: Terms, notifyBy
   const newlyOpen: string[] = [];
   const newlyResolved: string[] = [];
 
+  const saveFailures: string[] = [];
+
   for (const c of candidates) {
+    try {
+      const outcome = await saveCandidate(c);
+      if (outcome === "created") created++;
+      else updated++;
+    } catch (err) {
+      // Un proceso que no se puede guardar no frena al resto de la corrida.
+      log.error({ err, runId, processNumber: c.processNumber, jurisdiction: c.jurisdiction }, "No se pudo guardar una licitación");
+      saveFailures.push(`${c.jurisdiction} ${c.processNumber.slice(0, 80)}: ${err instanceof Error ? err.message.split("\n").filter(Boolean).pop() : String(err)}`);
+    }
+  }
+
+  async function saveCandidate(c: Candidate): Promise<"created" | "updated"> {
     const key = keyOf(c.jurisdiction, c.processNumber);
     const prev = existingByKey.get(key);
     const verdict = verdicts.get(key);
@@ -348,9 +364,9 @@ async function executeRun(runId: string, codes: string[], terms: Terms, notifyBy
     const finalStatusChanged = !prev || prev.status !== c.status;
 
     const common = {
-      expediente: c.expediente,
+      expediente: c.expediente?.slice(0, 120) ?? null,
       title: c.title,
-      processType: c.processType,
+      processType: c.processType?.slice(0, 120) ?? null,
       buyer: c.buyer?.slice(0, 255) ?? null,
       buyerGroup: c.buyerGroup?.slice(0, 255) ?? null,
       openingAt: c.openingAt,
@@ -385,7 +401,7 @@ async function executeRun(runId: string, codes: string[], terms: Terms, notifyBy
       await prisma.tenderOpportunity.create({
         data: {
           jurisdiction: c.jurisdiction,
-          processNumber: c.processNumber,
+          processNumber: c.processNumber.slice(0, PROCESS_NUMBER_MAX),
           relevance,
           // Los portales provinciales son de su provincia; los nacionales los ubica la IA.
           province: j?.province ?? verdict?.province ?? null,
@@ -394,17 +410,17 @@ async function executeRun(runId: string, codes: string[], terms: Terms, notifyBy
           ...fromVerdict,
         },
       });
-      created++;
       if (relevance !== "NO" && c.status === "OPEN") newlyOpen.push(`${c.processNumber} — ${c.title.slice(0, 120)}`);
+      return "created";
     } else {
       await prisma.tenderOpportunity.update({
         where: { id: prev.id },
         data: { ...common, ...fromVerdict, ...(finalStatusChanged ? { statusChangedAt: now } : {}) },
       });
-      updated++;
       if (finalStatusChanged && !prev.dismissed && prev.relevance !== "NO" && (c.status === "AWARDED" || c.status === "CANCELLED")) {
         newlyResolved.push(`${c.processNumber} — ${c.title.slice(0, 120)}`);
       }
+      return "updated";
     }
   }
 
@@ -424,6 +440,9 @@ async function executeRun(runId: string, codes: string[], terms: Terms, notifyBy
       created,
       updated,
       sources: sources as unknown as Prisma.InputJsonValue,
+      error: saveFailures.length
+        ? `No se ${saveFailures.length === 1 ? "pudo guardar 1 proceso" : `pudieron guardar ${saveFailures.length} procesos`}: ${saveFailures.slice(0, 5).join("; ")}`
+        : null,
     },
   });
 
