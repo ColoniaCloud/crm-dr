@@ -3383,7 +3383,8 @@ model TenderOpportunity {
   id                String    @id @default(cuid())
   /// Jurisdicción del portal donde se encontró (NACION, MZA…).
   jurisdiction      String    @db.VarChar(16)
-  processNumber     String    @db.VarChar(80)
+  /// Hasta 120: los lectores de Boletín, Chubut, Tucumán y WordPress arman el número con texto del portal.
+  processNumber     String    @db.VarChar(120)
   expediente        String?   @db.VarChar(120)
   title             String    @db.Text
   processType       String?   @db.VarChar(120)
