@@ -39,6 +39,7 @@ const STALE_RUN_MS = 2 * 60 * 60 * 1000;
 const MAX_DETAILS_PER_RUN = 80;
 /** Largo de la columna `processNumber` en `tender_opportunities` (schema.prisma). */
 const PROCESS_NUMBER_MAX = 120;
+const normalizeProcessNumber = (raw: string) => raw.slice(0, PROCESS_NUMBER_MAX);
 /**
  * Hasta dónde para atrás se guardan los procesos resueltos. El buscador de
  * COMPR.AR trae procesos de 2016 en adelante: para saber quién compra láminas
@@ -192,7 +193,13 @@ async function readSource(code: string, terms: Terms): Promise<{ result: SourceR
   // La primera aparición gana: en COMPR.AR su página es la que sirve para abrir el detalle.
   const add = (rows: (FoundProcess & { loadDetail?: Candidate["loadDetail"] })[]) => {
     scanned += rows.length;
-    for (const r of rows) if (!byNumber.has(r.processNumber)) byNumber.set(r.processNumber, r);
+    for (const r of rows) {
+      // El número se recorta una sola vez, acá: así la búsqueda en la base, el
+      // guardado y la corrida siguiente usan siempre el mismo valor. El detalle
+      // de COMPR.AR sigue comparando contra el número completo del portal.
+      const processNumber = normalizeProcessNumber(r.processNumber);
+      if (!byNumber.has(processNumber)) byNumber.set(processNumber, { ...r, processNumber });
+    }
   };
 
   /** Una búsqueda por palabra, tolerando que fallen algunas palabras pero no todas. */
@@ -401,7 +408,7 @@ async function executeRun(runId: string, codes: string[], terms: Terms, notifyBy
       await prisma.tenderOpportunity.create({
         data: {
           jurisdiction: c.jurisdiction,
-          processNumber: c.processNumber.slice(0, PROCESS_NUMBER_MAX),
+          processNumber: c.processNumber,
           relevance,
           // Los portales provinciales son de su provincia; los nacionales los ubica la IA.
           province: j?.province ?? verdict?.province ?? null,
