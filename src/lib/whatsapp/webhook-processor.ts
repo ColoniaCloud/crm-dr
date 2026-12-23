@@ -5,6 +5,7 @@ import { resolveContactForPeer } from "@/lib/whatsapp/contact-link";
 import { isPrimaryPhoneNumberId } from "@/lib/whatsapp/lines";
 import { STUB_CONTENT, STUB_TYPE } from "@/lib/whatsapp/stub";
 import { parseBookingButton } from "@/lib/whatsapp/booking-buttons";
+import { handleAssistantMessage, isAssistantPeer } from "@/lib/whatsapp/assistant";
 import type {
   WhatsAppEchoesValue,
   WhatsAppEchoMessage,
@@ -57,18 +58,30 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookPayload): P
 
 async function processMessagesValue(wabaId: string, value: WhatsAppMessagesValue): Promise<void> {
   const { metadata } = value;
+  // El gerente hablándole al número del asistente (ver assistant.ts): no es un
+  // cliente, así que ni su perfil, ni sus mensajes, ni los estados de lo que el
+  // asistente le contesta entran a la bandeja.
+  const toAssistant = (peer: string) => isAssistantPeer(metadata.phone_number_id, peer);
 
   for (const contact of value.contacts ?? []) {
+    if (toAssistant(contact.wa_id)) continue;
     await guarded("contacto", contact.wa_id, () => upsertContact(contact));
   }
 
   for (const message of value.messages ?? []) {
+    if (toAssistant(message.from)) {
+      await guarded("mensaje para el asistente", message.id, async () => {
+        await handleAssistantMessage(wabaId, metadata, message);
+      });
+      continue;
+    }
     await guarded("mensaje entrante", message.id, () =>
       saveInboundMessage(wabaId, metadata, message, value)
     );
   }
 
   for (const status of value.statuses ?? []) {
+    if (toAssistant(status.recipient_id)) continue;
     await guarded("estado", status.id, () => applyStatus(wabaId, metadata, status, value));
   }
 
@@ -220,6 +233,9 @@ function statusesBelow(next: WhatsAppStatusValue): WhatsAppStatusValue[] {
 
 async function processEchoesValue(wabaId: string, value: WhatsAppEchoesValue): Promise<void> {
   for (const echo of value.message_echoes ?? []) {
+    // Lo que se le escribe al gerente desde el celular del número del asistente
+    // tampoco es una conversación con un cliente.
+    if (isAssistantPeer(value.metadata.phone_number_id, echo.to)) continue;
     await guarded("eco", echo.id, () => saveEcho(wabaId, value, echo));
   }
 }

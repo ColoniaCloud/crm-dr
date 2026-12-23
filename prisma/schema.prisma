@@ -3276,6 +3276,32 @@ model WhatsAppCloudContact {
   @@map("whatsapp_cloud_contacts")
 }
 
+/// Mensajes que el gerente le manda al número del asistente de visitas (ver
+/// `src/lib/whatsapp/assistant.ts`). Van acá y no a `whatsapp_cloud_messages`
+/// para que no aparezcan como una conversación con un cliente. `wamid` único:
+/// es lo que evita responder dos veces cuando Meta reintenta el webhook.
+model WhatsAppAssistantMessage {
+  id            String    @id @default(cuid())
+  wamid         String    @unique
+  phoneNumberId String
+  wabaId        String
+  /// Quién lo mandó, E.164 sin "+", como lo manda Meta.
+  from          String    @map("from_number")
+  type          String
+  /// El objeto del mensaje tal cual vino.
+  content       Json
+  timestamp     DateTime
+  /// El `wamid` de la respuesta del asistente, cuando salió.
+  replyWamid    String?
+  repliedAt     DateTime?
+  /// Por qué no salió la respuesta, si falló.
+  replyError    String?   @db.Text
+  createdAt     DateTime  @default(now())
+
+  @@index([from])
+  @@map("whatsapp_assistant_messages")
+}
+
 /// Cómo salió el envío de una invitación por un canal (WhatsApp o mail).
 enum InviteChannelStatus {
   /// Todavía no se intentó.
