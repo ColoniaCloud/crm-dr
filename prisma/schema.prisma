@@ -3302,6 +3302,53 @@ model WhatsAppAssistantMessage {
   @@map("whatsapp_assistant_messages")
 }
 
+/// Lo que el asistente de visitas tiene a medio hacer con el gerente: la visita
+/// que todavía no confirmó, o un resultado que no se sabe de qué visita es.
+/// Una fila por número y tipo (`id` = "visita:<número>" | "resultado:<número>").
+model WhatsAppAssistantSession {
+  id        String   @id
+  /// Va en los botones: un toque sobre un mensaje viejo no coincide y no hace nada.
+  token     String
+  data      Json
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("whatsapp_assistant_sessions")
+}
+
+/// Cada mensaje que el asistente de visitas manda solo (agenda de las 9, aviso
+/// previo, pregunta de después). La fila se crea ANTES de mandar y `key` es
+/// única: es lo que evita que un reintento o un reinicio lo mande dos veces.
+/// La clave lleva la fecha de la visita, así que si la visita se mueve el aviso
+/// vuelve a salir para el horario nuevo.
+model WhatsAppAssistantNotice {
+  id           String    @id @default(cuid())
+  key          String    @unique
+  /// "agenda" | "previa" | "resultado"
+  kind         String
+  /// Sin relación a propósito: si la visita se borra, el aviso queda como registro.
+  visitId      String?
+  contactId    String?
+  contactName  String?
+  scheduledFor DateTime?
+  to           String    @map("to_number")
+  /// PENDING (saliendo) | SENT | FAILED (Meta lo rechazó: se reintenta) |
+  /// UNKNOWN (no se sabe si salió: no se reintenta)
+  status       String    @default("PENDING")
+  attempts     Int       @default(1)
+  wamid        String?   @unique
+  error        String?   @db.Text
+  sentAt       DateTime?
+  /// Solo "resultado": cuándo contestó cómo le fue.
+  answeredAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([kind, status])
+  @@map("whatsapp_assistant_notices")
+}
+
 /// Cómo salió el envío de una invitación por un canal (WhatsApp o mail).
 enum InviteChannelStatus {
   /// Todavía no se intentó.
