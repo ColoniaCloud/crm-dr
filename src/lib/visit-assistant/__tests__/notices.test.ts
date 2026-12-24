@@ -137,6 +137,34 @@ describe("antes y después de cada visita", () => {
   });
 });
 
+describe("a quién le llegan", () => {
+  const OTHER = "59899123456";
+  beforeEach(async () => {
+    vi.stubEnv("ASSISTANT_ALLOWED_SENDERS", `${MANAGER},${OTHER}:ana@ejemplo.com`);
+    await fakePrisma.user.create({ data: { id: "u2", name: "Ana Ruiz", email: "ana@ejemplo.com" } });
+    await visit("Uno", "10:00");
+    await visit("Dos", "11:00", { assignedToId: "u2" });
+  });
+  const received = () => sendTemplateMessage.mock.calls.map((c) => [c[0], c[3][0].parameters.at(-1).text]);
+
+  it("sumar a alguien al asistente no lo suscribe a los avisos, aunque sea el último que escribió", async () => {
+    await fakePrisma.whatsAppAssistantMessage.create({ data: { wamid: "in.x", from: OTHER, timestamp: new Date("2026-12-20T10:00:00Z") } });
+    await runVisitNotices(at("09:00"));
+    expect(received()).toEqual([[MANAGER, "10:00 Ana Uno, Lanús"]]);
+  });
+
+  it("con ASSISTANT_NOTIFY_TO, a cada uno las suyas", async () => {
+    vi.stubEnv("ASSISTANT_NOTIFY_TO", `${MANAGER}, ${OTHER}`);
+    await runVisitNotices(at("09:00"));
+    await runVisitNotices(at("09:05"));
+    expect(received()).toEqual([
+      [MANAGER, "10:00 Ana Uno, Lanús"],
+      [OTHER, "11:00 Ana Dos, Lanús"],
+    ]);
+    expect(fakePrisma.whatsAppAssistantNotice.rows.map((r) => r.userId)).toEqual(["u1", "u2"]);
+  });
+});
+
 describe("ventana de 24 h y errores", () => {
   it("con la ventana cerrada usa la plantilla, con las variables en una línea", async () => {
     await wrote(new Date("2026-12-23T08:00:00-03:00"));

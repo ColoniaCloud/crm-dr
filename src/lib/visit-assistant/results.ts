@@ -4,7 +4,10 @@ import { contactName, contactsById } from "@/lib/visit-assistant/contacts";
 import type { AssistantUser } from "@/lib/visit-assistant/config";
 import { shortDateTime } from "@/lib/visit-assistant/time";
 
-/** Lo que el gerente cuenta después de una visita, guardado donde corresponde. */
+/**
+ * Lo que cada uno cuenta después de una visita, guardado donde corresponde. Todo
+ * se busca por usuario: lo que contesta uno nunca puede quedar en la visita de otro.
+ */
 
 /** Pasado este tiempo, un mensaje suelto ya no se toma como respuesta (citando la pregunta, sí). */
 const ANSWER_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -18,10 +21,11 @@ export type ResultNotice = {
 };
 
 /** Las preguntas de "cómo te fue" que siguen sin respuesta, la más nueva primero. */
-export async function pendingResults(now: Date): Promise<ResultNotice[]> {
+export async function pendingResults(user: AssistantUser, now: Date): Promise<ResultNotice[]> {
   return prisma.whatsAppAssistantNotice.findMany({
     where: {
       kind: "resultado",
+      userId: user.id,
       status: "SENT",
       answeredAt: null,
       sentAt: { gte: new Date(now.getTime() - ANSWER_WINDOW_MS) },
@@ -31,13 +35,13 @@ export async function pendingResults(now: Date): Promise<ResultNotice[]> {
 }
 
 /** La pregunta que está citando, si citó una. Vale aunque ya la haya contestado: suma otra nota. */
-export async function quotedResult(wamid: string | undefined): Promise<ResultNotice | null> {
+export async function quotedResult(wamid: string | undefined, user: AssistantUser): Promise<ResultNotice | null> {
   if (!wamid) return null;
-  return prisma.whatsAppAssistantNotice.findFirst({ where: { wamid, kind: "resultado" } });
+  return prisma.whatsAppAssistantNotice.findFirst({ where: { wamid, kind: "resultado", userId: user.id } });
 }
 
-export async function resultById(id: string): Promise<ResultNotice | null> {
-  return prisma.whatsAppAssistantNotice.findFirst({ where: { id, kind: "resultado" } });
+export async function resultById(id: string, user: AssistantUser): Promise<ResultNotice | null> {
+  return prisma.whatsAppAssistantNotice.findFirst({ where: { id, kind: "resultado", userId: user.id } });
 }
 
 /** "Vidriería Sur, 31/12/2026 10:00" */

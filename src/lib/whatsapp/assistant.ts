@@ -14,15 +14,15 @@ const log = createLogger("lib/whatsapp/assistant");
  * avisos viven en `src/lib/visit-assistant/`; acá se decide qué mensajes son
  * para él y se contesta una sola vez.
  *
- * El gerente le escribe a un número del negocio (hoy, WPP Nati) como si fuera su
- * asistente. Ese número también lo usan algunos clientes, así que la regla es
+ * El gerente (y quien más esté en la lista) le escribe a un número del negocio
+ * (hoy, WPP Nati) como si fuera su asistente. Ese número también lo usan algunos clientes, así que la regla es
  * estrecha: un mensaje va al asistente **solo** si llegó al número del
  * asistente **y** lo mandó alguien de la lista (ver `visit-assistant/config.ts`).
  * Todo lo demás sigue el camino de siempre (bandeja, ficha, avisos), y sin
  * configurar el asistente está apagado.
  *
- * Lo que entra por acá no se guarda como conversación ni crea fichas: el gerente
- * no es un lead. Queda en `whatsapp_assistant_messages`, que además sirve para
+ * Lo que entra por acá no se guarda como conversación ni crea fichas: quien
+ * escribe es del equipo, no un lead. Queda en `whatsapp_assistant_messages`, que además sirve para
  * no procesar dos veces el mismo `wamid` cuando Meta reintenta.
  */
 
@@ -41,7 +41,7 @@ export function isAssistantPeer(phoneNumberId: string | null | undefined, peer: 
 }
 
 /**
- * Atiende un mensaje del gerente. Idempotente por `wamid`: la fila se crea antes
+ * Atiende un mensaje para el asistente. Idempotente por `wamid`: la fila se crea antes
  * de responder, así que un reintento de Meta (o dos entregas simultáneas) choca
  * con la clave única y no responde dos veces.
  *
@@ -89,7 +89,7 @@ export async function handleAssistantMessage(
   return true;
 }
 
-/** Que algo falle no puede dejar al gerente sin respuesta: creería que quedó agendado. */
+/** Que algo falle no puede dejar a quien escribió sin respuesta: creería que quedó agendado. */
 async function replyTo(message: WhatsAppInboundMessage): Promise<Reply | null> {
   try {
     // Import dinámico: arrastra la IA, que el resto del webhook no usa.

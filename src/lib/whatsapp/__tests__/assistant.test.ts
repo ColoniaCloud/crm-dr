@@ -200,7 +200,7 @@ describe("lo que el asistente le contesta", () => {
 
 describe("isAssistantPeer", () => {
   it("acepta el móvil argentino con y sin el 9, y la lista separada por comas", () => {
-    vi.stubEnv("ASSISTANT_ALLOWED_SENDERS", " +54 9 11 8888-0000 , 59899123456");
+    vi.stubEnv("ASSISTANT_ALLOWED_SENDERS", " +54 9 11 8888-0000 , 59899123456:ana2@ejemplo.com");
     expect(isAssistantPeer(ASSISTANT_ID, MANAGER_FROM)).toBe(true);
     expect(isAssistantPeer(ASSISTANT_ID, MANAGER_RECIPIENT)).toBe(true);
     expect(isAssistantPeer(ASSISTANT_ID, "59899123456")).toBe(true);

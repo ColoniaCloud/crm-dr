@@ -4,7 +4,7 @@ import type { NewTemplateInput } from "@/lib/whatsapp/template-rules";
  * Las plantillas de los avisos del asistente de visitas, tal como hay que
  * crearlas en Meta (cuenta de WPP Nati, que es el número del asistente). Hacen
  * falta porque Meta solo deja escribir libre dentro de las 24 h del último
- * mensaje del gerente.
+ * mensaje de quien los recibe.
  *
  * Si se cambia una variable acá, hay que cambiarla también en Meta. Las
  * variables van en una sola línea: Meta rechaza los saltos dentro de ellas.

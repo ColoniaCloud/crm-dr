@@ -4,7 +4,7 @@ import { conArriendo } from "@/lib/lock";
 import { createLogger } from "@/lib/logger";
 import { sendTemplateMessage, sendTextMessage, WhatsAppApiError } from "@/lib/whatsapp/client";
 import { cleanParam } from "@/lib/whatsapp/outbound";
-import { assistantConfig, assistantUser, isWindowOpen, noticeNumber, type AssistantUser } from "@/lib/visit-assistant/config";
+import { assistantConfig, isWindowOpen, noticeTargets, type AssistantUser } from "@/lib/visit-assistant/config";
 import { contactAddress, contactName, type VisitContact } from "@/lib/visit-assistant/contacts";
 import { VISIT_TEMPLATES, type VisitTemplateKey } from "@/lib/visit-assistant/templates";
 import { arDate, arDayRange, arHour, arTime, longDate } from "@/lib/visit-assistant/time";
@@ -13,15 +13,15 @@ import type { WhatsAppStatus } from "@/types/whatsapp";
 const log = createLogger("lib/visit-assistant/notices");
 
 /**
- * Los mensajes que el asistente le manda solo al gerente:
+ * Los mensajes que el asistente manda solo (a quiénes: `noticeTargets`):
  *   - agenda:    a las 9, las visitas del día (o que no tiene);
  *   - previa:    media hora antes de cada visita;
  *   - resultado: una hora después, cómo le fue.
  *
  * Lo dispara el cron cada 5 minutos. En cada vuelta se miran las visitas como
  * están **ahora** en el CRM: una que se movió, se canceló (se borró) o se
- * completó no dispara el aviso viejo. Son todas las visitas asignadas al
- * gerente, también las que se cargaron desde el CRM.
+ * completó no dispara el aviso viejo. A cada uno le llegan las
+ * visitas que tiene asignadas, también las que se cargaron desde el CRM.
  *
  * Cada uno sale como mucho una vez (ver `claim`). Si el cron estuvo caído, un
  * aviso atrasado sale solo si todavía sirve.
@@ -65,17 +65,16 @@ export async function runVisitNotices(now = new Date()): Promise<NoticesRun | nu
   if (!config) return null;
 
   return conArriendo("visit-assistant", LEASE_MS, async () => {
-    const [user, to] = await Promise.all([assistantUser(), noticeNumber(config)]);
-    if (!user || !to) {
-      log.error({ hasUser: Boolean(user), hasNumber: Boolean(to) }, "Avisos de visitas sin destinatario");
-      return { enviados: 0, fallidos: 0 };
-    }
+    const targets = await noticeTargets(config);
+    if (!targets.length) log.error("Avisos de visitas sin destinatario: el usuario no existe en el CRM");
 
     const run: NoticesRun = { enviados: 0, fallidos: 0 };
-    for (const notice of await dueNotices(user, now)) {
-      const sent = await deliver(notice, to, config.phoneNumberId, now);
-      if (sent === true) run.enviados++;
-      if (sent === false) run.fallidos++;
+    for (const { user, to } of targets) {
+      for (const notice of await dueNotices(user, now)) {
+        const sent = await deliver(notice, user, to, config.phoneNumberId, now);
+        if (sent === true) run.enviados++;
+        if (sent === false) run.fallidos++;
+      }
     }
     return run;
   });
@@ -200,8 +199,14 @@ function joinLines(lines: string[]): string {
 // ─── Mandar una sola vez ─────────────────────────────────────────────────────
 
 /** `null`: no le tocaba a esta vuelta (ya salió, o no se sabe si salió). */
-async function deliver(notice: Notice, to: string, phoneNumberId: string, now: Date): Promise<boolean | null> {
-  if (!(await claim(notice, to))) return null;
+async function deliver(
+  notice: Notice,
+  user: AssistantUser,
+  to: string,
+  phoneNumberId: string,
+  now: Date
+): Promise<boolean | null> {
+  if (!(await claim(notice, user, to))) return null;
 
   const done = (data: Prisma.WhatsAppAssistantNoticeUpdateInput) =>
     prisma.whatsAppAssistantNotice.update({ where: { key: notice.key }, data });
@@ -221,13 +226,14 @@ async function deliver(notice: Notice, to: string, phoneNumberId: string, now: D
 }
 
 /** Reserva el aviso antes de mandarlo. Solo se vuelve a reservar uno que Meta rechazó. */
-async function claim(notice: Notice, to: string): Promise<boolean> {
+async function claim(notice: Notice, user: AssistantUser, to: string): Promise<boolean> {
   const { key, kind, visit } = notice;
   try {
     await prisma.whatsAppAssistantNotice.create({
       data: {
         key,
         kind,
+        userId: user.id,
         to,
         visitId: visit?.id,
         contactId: visit?.contactId,
