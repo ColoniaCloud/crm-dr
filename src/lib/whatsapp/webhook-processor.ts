@@ -4,6 +4,7 @@ import { createLogger } from "@/lib/logger";
 import { resolveContactForPeer } from "@/lib/whatsapp/contact-link";
 import { isPrimaryPhoneNumberId } from "@/lib/whatsapp/lines";
 import { STUB_CONTENT, STUB_TYPE } from "@/lib/whatsapp/stub";
+import { noteDeliveryFailure } from "@/lib/visit-assistant/notices";
 import { parseBookingButton } from "@/lib/whatsapp/booking-buttons";
 import { handleAssistantMessage, isAssistantPeer } from "@/lib/whatsapp/assistant";
 import type {
@@ -81,7 +82,10 @@ async function processMessagesValue(wabaId: string, value: WhatsAppMessagesValue
   }
 
   for (const status of value.statuses ?? []) {
-    if (toAssistant(status.recipient_id)) continue;
+    if (toAssistant(status.recipient_id)) {
+      await guarded("estado del asistente", status.id, () => noteDeliveryFailure(status));
+      continue;
+    }
     await guarded("estado", status.id, () => applyStatus(wabaId, metadata, status, value));
   }
 

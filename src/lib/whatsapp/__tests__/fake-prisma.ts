@@ -13,6 +13,7 @@ import { Prisma } from "@prisma/client";
 
 type Row = Record<string, unknown>;
 type Where = Record<string, unknown>;
+type Comparable = Date | string | number;
 type OrderBy = Record<string, "asc" | "desc">;
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -23,13 +24,20 @@ function matches(row: Row, where: Where): boolean {
     if (key === "AND") return (cond as Where[]).every((w) => matches(row, w));
     const value = row[key];
     if (cond !== null && typeof cond === "object" && !(cond instanceof Date)) {
-      const c = cond as { in?: unknown[]; notIn?: unknown[]; not?: unknown; equals?: unknown; gte?: Date; lt?: Date };
-      if (c.in) return c.in.includes(value);
-      if (c.notIn) return !c.notIn.includes(value);
-      if (c.gte) return value instanceof Date && value >= c.gte;
-      if (c.lt) return value instanceof Date && value < c.lt;
-      if ("not" in c) return value !== c.not;
-      if ("equals" in c) return value === c.equals;
+      const c = cond as Record<string, unknown>;
+      const compare = (op: string, ok: (a: Comparable, b: Comparable) => boolean) =>
+        !(op in c) || (value != null && ok(value as Comparable, c[op] as Comparable));
+      if (Array.isArray(c.in) && !c.in.includes(value)) return false;
+      if (Array.isArray(c.notIn) && c.notIn.includes(value)) return false;
+      if ("not" in c && value === c.not) return false;
+      if ("equals" in c && value !== c.equals) return false;
+      if ("contains" in c && !String(value ?? "").toLowerCase().includes(String(c.contains).toLowerCase())) return false;
+      return (
+        compare("gte", (x, y) => x >= y) &&
+        compare("gt", (x, y) => x > y) &&
+        compare("lte", (x, y) => x <= y) &&
+        compare("lt", (x, y) => x < y)
+      );
     }
     return value === cond;
   });
@@ -200,11 +208,21 @@ export const fakePrisma = {
     replyError: null,
     createdAt: new Date(),
   })),
+  // Asistente de visitas (src/lib/visit-assistant).
+  whatsAppAssistantSession: new FakeTable(["id"]),
+  whatsAppAssistantNotice: new FakeTable(["key", "wamid"], () => ({
+    status: "PENDING",
+    attempts: 1,
+    sentAt: null,
+    answeredAt: null,
+    error: null,
+  })),
+  visit: new FakeTable([], () => ({ completed: false, completedDate: null, notes: null, result: null, createdAt: new Date(0) })),
+  leadActivity: new FakeTable(),
+  user: new FakeTable(["email"], () => ({ deletedAt: null })),
+  setting: new FakeTable(["key"]),
 };
 
 export function resetFakePrisma(): void {
-  fakePrisma.whatsAppCloudMessage.reset();
-  fakePrisma.whatsAppCloudContact.reset();
-  fakePrisma.contact.reset();
-  fakePrisma.whatsAppAssistantMessage.reset();
+  for (const table of Object.values(fakePrisma)) if (table instanceof FakeTable) table.reset();
 }

@@ -5,6 +5,7 @@ import { cleanParam, recordOutbound } from "@/lib/whatsapp/outbound";
 import { normalizeWhatsappNumber } from "@/lib/whatsapp/phone";
 import { primaryLine } from "@/lib/whatsapp/lines";
 import { PERU_OUTREACH_TEMPLATE } from "@/lib/whatsapp/template-rules";
+import { VISIT_TEMPLATES } from "@/lib/visit-assistant/templates";
 import type { WhatsAppSendResponse, WhatsAppTemplateComponent } from "@/types/whatsapp";
 
 const log = createLogger("lib/whatsapp/notices");
@@ -277,5 +278,9 @@ export function systemTemplateUses(): Record<string, string> {
     [process.env.WHATSAPP_TEMPLATE_DISTRIBUTOR || "kristall_propuesta_distribuidor"]:
       "la invitación al Programa Distribuidor (/distribuidores-peru)",
     [PERU_OUTREACH_TEMPLATE]: "el envío masivo desde Contactos Perú",
+    [VISIT_TEMPLATES.agenda.name]: "la agenda de las 9 del asistente de visitas",
+    [VISIT_TEMPLATES.agendaEmpty.name]: "la agenda de las 9 del asistente, los días sin visitas",
+    [VISIT_TEMPLATES.before.name]: "el aviso del asistente media hora antes de cada visita",
+    [VISIT_TEMPLATES.after.name]: "la pregunta del asistente después de cada visita",
   };
 }
