@@ -1,5 +1,5 @@
 import { createLogger } from "@/lib/logger";
-import { assistantUser, type AssistantUser } from "@/lib/visit-assistant/config";
+import { userOf, type AssistantUser } from "@/lib/visit-assistant/config";
 import {
   contactAddress,
   contactName,
@@ -27,7 +27,7 @@ import type { WhatsAppInboundMessage } from "@/types/whatsapp";
 const log = createLogger("lib/visit-assistant/flow");
 
 /**
- * La conversación del asistente de visitas: recibe un mensaje del gerente y
+ * La conversación del asistente de visitas: recibe un mensaje y
  * devuelve qué contestarle.
  *
  * Para agendar hacen falta cliente, día y hora. Lo que falta se pregunta, y lo
@@ -50,9 +50,9 @@ type Context = { from: string; now: Date; user: AssistantUser };
 export async function answer(message: WhatsAppInboundMessage, now = new Date()): Promise<Reply | null> {
   if (message.type === "reaction") return null;
 
-  const user = await assistantUser();
+  const user = await userOf(message.from);
   if (!user) {
-    log.error("El usuario del asistente de visitas no existe en el CRM (ASSISTANT_USER_EMAIL)");
+    log.error("El usuario de quien le escribe al asistente de visitas no existe en el CRM (ASSISTANT_ALLOWED_SENDERS)");
     return { text: "Todavía no puedo agendar: falta configurar tu usuario del CRM." };
   }
   const ctx: Context = { from: message.from, now, user };
@@ -71,11 +71,11 @@ export async function answer(message: WhatsAppInboundMessage, now = new Date()):
 // ─── Texto ───────────────────────────────────────────────────────────────────
 
 async function handleText(text: string, quoted: string | undefined, ctx: Context): Promise<Reply> {
-  const about = await quotedResult(quoted);
+  const about = await quotedResult(quoted, ctx.user);
   if (about) return storeResult(about, text, ctx);
 
   const session = await loadSession("visita", ctx.from, ctx.now);
-  const waiting = await pendingResults(ctx.now);
+  const waiting = await pendingResults(ctx.user, ctx.now);
   const draft = session?.data ?? null;
   const read = await readMessage(text, {
     now: ctx.now,
@@ -223,7 +223,7 @@ async function handleButton(id: string, ctx: Context): Promise<Reply> {
     case "resultado":
       return pickResult(key, Number(index), ctx);
     case "completar": {
-      const notice = await resultById(key);
+      const notice = await resultById(key, ctx.user);
       const done = notice && (await completeVisit(notice, ctx.user, ctx.now));
       return { text: done ? "Listo, la marqué como completada." : "Esa visita ya estaba completada o no está más en el CRM." };
     }
@@ -292,7 +292,7 @@ async function assignResult(text: string, waiting: ResultNotice[], ctx: Context)
 
 async function pickResult(token: string, index: number, ctx: Context): Promise<Reply> {
   const pending = await takeSession("resultado", ctx.from, token, ctx.now);
-  const notice = pending?.noticeIds[index] ? await resultById(pending.noticeIds[index]) : null;
+  const notice = pending?.noticeIds[index] ? await resultById(pending.noticeIds[index], ctx.user) : null;
   if (!pending || !notice) return { text: "Ese mensaje ya no está activo. Contame de nuevo cómo te fue." };
   return storeResult(notice, pending.text, ctx);
 }

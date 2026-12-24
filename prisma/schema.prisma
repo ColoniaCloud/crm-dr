@@ -3302,7 +3302,7 @@ model WhatsAppAssistantMessage {
   @@map("whatsapp_assistant_messages")
 }
 
-/// Lo que el asistente de visitas tiene a medio hacer con el gerente: la visita
+/// Lo que el asistente de visitas tiene a medio hacer con cada uno: la visita
 /// que todavía no confirmó, o un resultado que no se sabe de qué visita es.
 /// Una fila por número y tipo (`id` = "visita:<número>" | "resultado:<número>").
 model WhatsAppAssistantSession {
@@ -3327,6 +3327,8 @@ model WhatsAppAssistantNotice {
   key          String    @unique
   /// "agenda" | "previa" | "resultado"
   kind         String
+  /// De quién es la visita: solo esa persona puede contestar cómo le fue.
+  userId       String?
   /// Sin relación a propósito: si la visita se borra, el aviso queda como registro.
   visitId      String?
   contactId    String?

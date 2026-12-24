@@ -10,7 +10,7 @@ const log = createLogger("lib/visit-assistant/schedule");
 /** A menos de esto de otra visita, se avisa antes de agendar (no se impide). */
 const CLASH_MS = 60 * 60 * 1000;
 
-/** Otra visita pendiente del gerente cerca de ese horario. */
+/** Otra visita pendiente de esa persona cerca de ese horario. */
 export async function findClash(userId: string, at: Date): Promise<{ at: Date; contact: string } | null> {
   const visit = await prisma.visit.findFirst({
     where: {
@@ -24,7 +24,7 @@ export async function findClash(userId: string, at: Date): Promise<{ at: Date; c
   return visit ? { at: visit.scheduledDate, contact: contactName(visit.contact) } : null;
 }
 
-/** Crea la visita a nombre del gerente, con el mismo rastro que deja el CRM en la ficha y en la auditoría. */
+/** Crea la visita a nombre de quien la pidió, con el mismo rastro que deja el CRM en la ficha y en la auditoría. */
 export async function createVisit(args: {
   user: AssistantUser;
   contact: VisitContact;

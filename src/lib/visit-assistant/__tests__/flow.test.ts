@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakePrisma, resetFakePrisma } from "@/lib/whatsapp/__tests__/fake-prisma";
 import type { WhatsAppInboundMessage } from "@/types/whatsapp";
 import type { ReadMessage } from "@/lib/visit-assistant/parse";
@@ -19,6 +19,8 @@ vi.mock("@/lib/visit-assistant/parse", () => ({ readMessage: (...args: unknown[]
 import { answer, type Reply } from "@/lib/visit-assistant/flow";
 
 const FROM = "5491188880000";
+/** Otra persona del equipo, con su propio usuario. Números y correos inventados. */
+const OTHER = "59899123456";
 /** Jueves 24/12/2026, 10:00 en Argentina. */
 const NOW = new Date("2026-12-24T13:00:00Z");
 
@@ -30,16 +32,16 @@ const read = (over: Partial<ReadMessage>): ReadMessage => ({
   intent: "agendar", isNew: true, client: null, date: null, time: null, notes: null, ...over,
 });
 
-async function say(body: string, over: Partial<ReadMessage>, context?: { id: string }): Promise<Reply> {
+async function say(body: string, over: Partial<ReadMessage>, from = FROM): Promise<Reply> {
   readMessage.mockResolvedValueOnce(read(over));
-  return (await answer(message({ type: "text", text: { body }, context }), NOW))!;
+  return (await answer(message({ type: "text", text: { body }, from }), NOW))!;
 }
 
-async function tap(reply: Reply, title: string, now = NOW): Promise<Reply> {
+async function tap(reply: Reply, title: string, now = NOW, from = FROM): Promise<Reply> {
   const button = reply.buttons?.find((b) => b.title === title);
   if (!button) throw new Error(`No hay un botón «${title}»: ${reply.buttons?.map((b) => b.title).join(", ")}`);
   const interactive = { type: "button_reply", button_reply: { id: button.id, title } };
-  return (await answer(message({ type: "interactive", interactive }), now))!;
+  return (await answer(message({ type: "interactive", interactive, from }), now))!;
 }
 
 const contact = (id: string, over: Record<string, unknown> = {}) =>
@@ -53,7 +55,7 @@ const contact = (id: string, over: Record<string, unknown> = {}) =>
 const notice = (id: string, visitId: string, contactName: string, over: Record<string, unknown> = {}) =>
   fakePrisma.whatsAppAssistantNotice.create({
     data: {
-      id, key: `resultado:${id}`, kind: "resultado", visitId, contactId: "c1", contactName, wamid: `wamid.${id}`,
+      id, key: `resultado:${id}`, kind: "resultado", userId: "u1", visitId, contactId: "c1", contactName, wamid: `wamid.${id}`,
       status: "SENT", sentAt: new Date("2026-12-24T12:00:00Z"), scheduledFor: new Date("2026-12-24T11:00:00Z"), ...over,
     },
   });
@@ -64,7 +66,50 @@ const notes = () => fakePrisma.leadActivity.rows.filter((r) => r.type === "NOTE"
 beforeEach(async () => {
   resetFakePrisma();
   readMessage.mockReset();
+  vi.stubEnv("ASSISTANT_PHONE_NUMBER_ID", "300000000000003");
+  vi.stubEnv("ASSISTANT_ALLOWED_SENDERS", `${FROM}, +598 99 123 456 : Ana@ejemplo.com`);
   await fakePrisma.user.create({ data: { id: "u1", name: "Carlos Arrúa", email: "carlos@kristallfilm.com" } });
+  await fakePrisma.user.create({ data: { id: "u2", name: "Ana Ruiz", email: "ana@ejemplo.com" } });
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe("cada número con su usuario", () => {
+  it("la visita queda a nombre de quien la pide", async () => {
+    await contact("c1");
+    const confirm = await say("...", { client: "Eze", date: "2026-12-31", time: "10:00" }, OTHER);
+    await tap(confirm, "Sí, agendar", NOW, OTHER);
+    expect(visits()).toHaveLength(1);
+    expect(visits()[0]).toMatchObject({ assignedToId: "u2", createdById: "u2" });
+  });
+
+  it("no se cruzan los pedidos a medio hacer", async () => {
+    await contact("c1");
+    const confirm = await say("...", { client: "Eze", date: "2026-12-31", time: "10:00" });
+    expect((await tap(confirm, "Sí, agendar", NOW, OTHER)).text).toContain("ya no está activo");
+    expect(visits()).toHaveLength(0);
+    await tap(confirm, "Sí, agendar");
+    expect(visits()[0]).toMatchObject({ assignedToId: "u1" });
+  });
+
+  it("lo que cuenta uno no queda en la visita de otro, ni citando ni tocando su botón", async () => {
+    await contact("c1");
+    await fakePrisma.visit.create({ data: { id: "v1", contactId: "c1", assignedToId: "u1", scheduledDate: NOW } });
+    await notice("n1", "v1", "Eze Polarizados");
+    expect((await say("me fue bien", { intent: "resultado" }, OTHER)).text).toContain("No tengo ninguna visita");
+    readMessage.mockResolvedValueOnce(read({ intent: "otro" }));
+    await answer(message({ type: "text", text: { body: "bien" }, context: { id: "wamid.n1" }, from: OTHER }), NOW);
+    await tap({ text: "", buttons: [{ id: "visita:completar:n1", title: "x" }] }, "x", NOW, OTHER);
+    expect(notes()).toHaveLength(0);
+    expect(visits()[0]).toMatchObject({ completed: false });
+  });
+
+  it("si su usuario no existe lo dice, y no agenda a nombre del de siempre", async () => {
+    await contact("c1");
+    await fakePrisma.user.delete({ where: { id: "u2" } });
+    const reply = await answer(message({ type: "text", text: { body: "hola" }, from: OTHER }), NOW);
+    expect(reply!.text).toContain("falta configurar");
+    expect(readMessage).not.toHaveBeenCalled();
+  });
 });
 
 describe("agendar", () => {
