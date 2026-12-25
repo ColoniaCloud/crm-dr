@@ -10,6 +10,7 @@ import { peerKey, peerVariants } from "@/lib/whatsapp/peer";
  *                              dos puntos: `5491100000000,59899000000:ana@…`
  *   ASSISTANT_USER_EMAIL       (opcional) usuario de los números que no lo llevan
  *   ASSISTANT_NOTIFY_TO        (opcional) qué números reciben los avisos
+ *   ASSISTANT_CRM              (opcional) `off` deja solo las visitas
  *
  * Sin las dos primeras el asistente está apagado.
  */
@@ -44,7 +45,12 @@ function defaultEmail(): string {
   return (process.env.ASSISTANT_USER_EMAIL?.trim() || DEFAULT_USER_EMAIL).toLowerCase();
 }
 
-export type AssistantUser = { id: string; name: string };
+/** ¿Contesta también lo que no es una visita? (ver `src/lib/crm-assistant/`) */
+export function crmAssistantEnabled(): boolean {
+  return process.env.ASSISTANT_CRM?.trim().toLowerCase() !== "off";
+}
+
+export type AssistantUser = { id: string; name: string; role: string };
 
 /**
  * El usuario del CRM de quien escribe desde ese número: a su nombre quedan las
@@ -56,7 +62,7 @@ export async function userOf(from: string): Promise<AssistantUser | null> {
 }
 
 function findUser(email: string): Promise<AssistantUser | null> {
-  return prisma.user.findFirst({ where: { email, deletedAt: null }, select: { id: true, name: true } });
+  return prisma.user.findFirst({ where: { email, deletedAt: null }, select: { id: true, name: true, role: true } });
 }
 
 export type NoticeTarget = { user: AssistantUser; to: string };

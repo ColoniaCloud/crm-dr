@@ -1,5 +1,6 @@
 import { createLogger } from "@/lib/logger";
-import { userOf, type AssistantUser } from "@/lib/visit-assistant/config";
+import { answerChange, askCrm, repeatChange } from "@/lib/crm-assistant/talk";
+import { crmAssistantEnabled, userOf, type AssistantUser } from "@/lib/visit-assistant/config";
 import {
   contactAddress,
   contactName,
@@ -28,7 +29,8 @@ const log = createLogger("lib/visit-assistant/flow");
 
 /**
  * La conversación del asistente de visitas: recibe un mensaje y
- * devuelve qué contestarle.
+ * devuelve qué contestarle. Lo que no es de una visita lo contesta el asistente
+ * del CRM (`src/lib/crm-assistant/`), salvo que esté apagado.
  *
  * Para agendar hacen falta cliente, día y hora. Lo que falta se pregunta, y lo
  * último es siempre confirmar el contacto con un botón: recién con ese toque se
@@ -40,11 +42,13 @@ export type Reply = { text: string; buttons?: { id: string; title: string }[] };
 
 const HELP =
   "Puedo agendarte visitas. Escribime, por ejemplo: «agendar visita el jueves a las 10 con Juan Pérez».";
+const CRM_HELP =
+  "También podés preguntarme por contactos, ventas, saldos, stock o garantías, y pedirme que anote una llamada, una tarea o un pago.";
 const EXPIRED = "Ese mensaje ya no está activo. Si querés agendar la visita, escribímela de nuevo.";
 /** El tope de WhatsApp para el título de un botón. */
 const BUTTON_TITLE = 20;
 
-type Context = { from: string; now: Date; user: AssistantUser };
+export type Context = { from: string; now: Date; user: AssistantUser };
 
 /** `null`: no hay nada que contestar (una reacción, por ejemplo). */
 export async function answer(message: WhatsAppInboundMessage, now = new Date()): Promise<Reply | null> {
@@ -64,7 +68,7 @@ export async function answer(message: WhatsAppInboundMessage, now = new Date()):
   if (shared) return handleSharedContact(shared, ctx);
 
   const text = textOf(message);
-  if (!text) return { text: `Por ahora solo leo texto y contactos compartidos. ${HELP}` };
+  if (!text) return { text: `Por ahora solo leo texto y contactos compartidos. ${help()}` };
   return handleText(text, message.context?.id, ctx);
 }
 
@@ -77,6 +81,12 @@ async function handleText(text: string, quoted: string | undefined, ctx: Context
   const session = await loadSession("visita", ctx.from, ctx.now);
   const waiting = await pendingResults(ctx.user, ctx.now);
   const draft = session?.data ?? null;
+  const crm = crmAssistantEnabled();
+  if (crm && !draft) {
+    // Un "sí" escrito no guarda nada: el cambio se confirma con el botón.
+    const repeated = await repeatChange(text, ctx);
+    if (repeated) return repeated;
+  }
   const read = await readMessage(text, {
     now: ctx.now,
     draft: draft && { client: draft.client, date: draft.date, time: draft.time, notes: draft.notes },
@@ -88,6 +98,7 @@ async function handleText(text: string, quoted: string | undefined, ctx: Context
     case "resultado":
       return assignResult(text, waiting, ctx);
     case "cancelar":
+      if ((await dropSession("cambio", ctx.from)) && !draft) return { text: "Listo, no guardo nada." };
       if (!draft) return { text: "Las visitas ya agendadas se mueven o se cancelan desde el calendario del CRM." };
       await dropSession("visita", ctx.from);
       return { text: "Listo, no agendo nada." };
@@ -105,9 +116,17 @@ async function handleText(text: string, quoted: string | undefined, ctx: Context
         ctx
       );
     }
-    default:
-      return { text: HELP };
+    default: {
+      if (!crm) return { text: HELP };
+      const reply = await askCrm(text, ctx);
+      // Pidió una visita que la primera lectura no vio: sigue el camino de siempre.
+      return "visit" in reply ? advance({ ...reply.visit, options: [], question: null }, ctx) : reply;
+    }
   }
+}
+
+function help(): string {
+  return crmAssistantEnabled() ? `${HELP} ${CRM_HELP}` : HELP;
 }
 
 /** Con lo que hay de la visita, pregunta lo que falta o pide confirmar el contacto. */
@@ -211,7 +230,8 @@ async function handleSharedContact(client: string, ctx: Context): Promise<Reply>
 
 async function handleButton(id: string, ctx: Context): Promise<Reply> {
   const [prefix, action, key = "", index = ""] = id.split(":");
-  if (prefix !== "visita") return { text: HELP };
+  if (prefix === "cambio" && crmAssistantEnabled()) return answerChange(action, key, ctx);
+  if (prefix !== "visita") return { text: help() };
 
   switch (action) {
     case "contacto":
@@ -230,7 +250,7 @@ async function handleButton(id: string, ctx: Context): Promise<Reply> {
     case "pendiente":
       return { text: "Dale, la dejo pendiente." };
     default:
-      return { text: HELP };
+      return { text: help() };
   }
 }
 

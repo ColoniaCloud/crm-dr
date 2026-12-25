@@ -66,6 +66,8 @@ const notes = () => fakePrisma.leadActivity.rows.filter((r) => r.type === "NOTE"
 beforeEach(async () => {
   resetFakePrisma();
   readMessage.mockReset();
+  // Acá se prueban solo las visitas; el asistente del CRM tiene sus pruebas en `crm-assistant`.
+  vi.stubEnv("ASSISTANT_CRM", "off");
   vi.stubEnv("ASSISTANT_PHONE_NUMBER_ID", "300000000000003");
   vi.stubEnv("ASSISTANT_ALLOWED_SENDERS", `${FROM}, +598 99 123 456 : Ana@ejemplo.com`);
   await fakePrisma.user.create({ data: { id: "u1", name: "Carlos Arrúa", email: "carlos@kristallfilm.com" } });

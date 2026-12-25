@@ -41,6 +41,20 @@ export function arInstant(date: string, time: string): Date {
   return new Date(`${date}T${time}:00${OFFSET}`);
 }
 
+/**
+ * Lee una fecha escrita por la IA: solo el día, o ISO 8601 con hora. Sin zona es
+ * hora argentina. `null` si no es una fecha.
+ */
+export function readDateTime(raw: unknown): { at: Date; hasTime: boolean } | null {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  const day = value.slice(0, 10);
+  if (!isDate(day)) return null;
+  if (value === day) return { at: arInstant(day, "00:00"), hasTime: false };
+  if (!/^.{10}T\d{2}:\d{2}/.test(value)) return null;
+  const at = new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}${OFFSET}`);
+  return Number.isNaN(at.getTime()) ? null : { at, hasTime: true };
+}
+
 /** El día argentino completo: `[start, end)`. */
 export function arDayRange(date: string): { start: Date; end: Date } {
   const start = arInstant(date, "00:00");
