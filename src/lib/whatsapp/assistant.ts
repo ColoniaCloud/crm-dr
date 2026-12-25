@@ -11,8 +11,9 @@ const log = createLogger("lib/whatsapp/assistant");
 
 /**
  * Puerta de entrada del asistente de visitas por WhatsApp. La conversación y los
- * avisos viven en `src/lib/visit-assistant/`; acá se decide qué mensajes son
- * para él y se contesta una sola vez.
+ * avisos viven en `src/lib/visit-assistant/`, y lo que no es de una visita lo
+ * contesta el asistente del CRM (`src/lib/crm-assistant/`). Acá se decide qué
+ * mensajes son para él y se contesta una sola vez.
  *
  * El gerente (y quien más esté en la lista) le escribe a un número del negocio
  * (hoy, WPP Nati) como si fuera su asistente. Ese número también lo usan algunos clientes, así que la regla es

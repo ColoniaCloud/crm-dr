@@ -8,6 +8,7 @@ import { peerKey } from "@/lib/whatsapp/peer";
 
 const SELECT = {
   id: true,
+  leadNumber: true,
   type: true,
   firstName: true,
   lastName: true,
@@ -27,16 +28,17 @@ export const MAX_OPTIONS = 3;
 const SEARCH_LIMIT = 25;
 const MIN_PHONE_DIGITS = 8;
 
-export async function searchVisitContacts(query: string): Promise<VisitContact[]> {
+export async function searchVisitContacts(query: string, type?: ContactType): Promise<VisitContact[]> {
   const digits = query.replace(/\D/g, "");
   if (digits.length >= MIN_PHONE_DIGITS && !/[a-z]/i.test(query)) {
-    return contactsById(await findContactsByPhone(peerKey(digits)));
+    const byPhone = await contactsById(await findContactsByPhone(peerKey(digits)));
+    return type ? byPhone.filter((c) => c.type === type) : byPhone;
   }
 
   const conditions = contactSearchConditions(query);
   if (!conditions.length) return [];
   const found = await prisma.contact.findMany({
-    where: { AND: conditions },
+    where: { AND: conditions, ...(type ? { type } : {}) },
     select: SELECT,
     orderBy: { updatedAt: "desc" },
     take: SEARCH_LIMIT,
@@ -44,9 +46,14 @@ export async function searchVisitContacts(query: string): Promise<VisitContact[]
   if (found.length <= MAX_OPTIONS) return found;
 
   // Muchas coincidencias, pero quizá alguna se llama exactamente así.
-  const wanted = plain(query);
-  const exact = found.filter((c) => plain(c.company) === wanted || plain(fullName(c)) === wanted);
+  const exact = sameName(found, query);
   return exact.length ? exact : found;
+}
+
+/** Los que se llaman exactamente así, por empresa o por nombre y apellido. */
+export function sameName(contacts: VisitContact[], query: string): VisitContact[] {
+  const wanted = plain(query);
+  return contacts.filter((c) => plain(c.company) === wanted || plain(fullName(c)) === wanted);
 }
 
 /** Las fichas de esos ids, en ese orden; las que ya no existen se saltean. */

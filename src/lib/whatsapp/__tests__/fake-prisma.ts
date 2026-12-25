@@ -24,6 +24,8 @@ function matches(row: Row, where: Where): boolean {
     if (key === "AND") return (cond as Where[]).every((w) => matches(row, w));
     const value = row[key];
     if (cond !== null && typeof cond === "object" && !(cond instanceof Date)) {
+      // Una relación guardada dentro de la fila: `{ contact: { AND: [...] } }`.
+      if (value !== null && typeof value === "object" && !(value instanceof Date)) return matches(value as Row, cond as Where);
       const c = cond as Record<string, unknown>;
       const compare = (op: string, ok: (a: Comparable, b: Comparable) => boolean) =>
         !(op in c) || (value != null && ok(value as Comparable, c[op] as Comparable));
@@ -39,6 +41,7 @@ function matches(row: Row, where: Where): boolean {
         compare("lt", (x, y) => x < y)
       );
     }
+    if (value instanceof Date && cond instanceof Date) return value.getTime() === cond.getTime();
     return value === cond;
   });
 }
@@ -69,6 +72,12 @@ export class FakeTable {
     return this.rows.find((r) => matches(r, args.where)) ?? null;
   }
 
+  async findUniqueOrThrow(args: { where: Where; select?: unknown }): Promise<Row> {
+    const row = await this.findUnique(args);
+    if (!row) throw new Error("Registro no encontrado");
+    return row;
+  }
+
   async findFirst(args: { where?: Where; orderBy?: OrderBy } = {}): Promise<Row | null> {
     return (await this.findMany({ ...args, take: 1 }))[0] ?? null;
   }
@@ -89,12 +98,13 @@ export class FakeTable {
     return this.rows.filter((r) => matches(r, args.where ?? {})).length;
   }
 
-  /** Solo lo que usa `template-tags.ts`: agrupar por un campo, con `_count._all` y `_max`. */
+  /** Solo lo que usan `template-tags.ts` y `payments.ts`: `_count._all`, `_max` y `_sum`. */
   async groupBy(args: {
     by: string[];
     where?: Where;
     _count?: { _all?: boolean };
     _max?: Record<string, boolean>;
+    _sum?: Record<string, boolean>;
   }): Promise<Row[]> {
     await tick();
     const groups = new Map<string, Row[]>();
@@ -105,6 +115,11 @@ export class FakeTable {
     return [...groups.values()].map((rows) => {
       const out: Row = Object.fromEntries(args.by.map((f) => [f, rows[0][f] ?? null]));
       if (args._count) out._count = { _all: rows.length };
+      if (args._sum) {
+        out._sum = Object.fromEntries(
+          Object.keys(args._sum).map((f) => [f, rows.reduce((total, r) => total + Number(r[f] ?? 0), 0)])
+        );
+      }
       if (args._max) {
         out._max = Object.fromEntries(
           Object.keys(args._max).map((f) => [
@@ -170,8 +185,10 @@ export class FakeTable {
  * dígitos del teléfono, ver `findContactsByPhone`): el único valor enlazado es
  * el sufijo, y su largo es el de la comparación.
  */
-async function queryRaw(sql: { values: unknown[] }): Promise<{ id: string }[]> {
+async function queryRaw(sql: { values?: unknown[] }): Promise<{ id: string }[]> {
   await tick();
+  // El bloqueo de una venta (`lockSale`): acá no hay filas que bloquear.
+  if (!sql.values) return [];
   const suffix = String(sql.values[0]);
   const endsWith = (v: unknown) => {
     const digits = String(v ?? "").replace(/\D/g, "");
@@ -185,6 +202,9 @@ async function queryRaw(sql: { values: unknown[] }): Promise<{ id: string }[]> {
 
 export const fakePrisma = {
   $queryRaw: queryRaw,
+  $executeRaw: async () => 0,
+  /** Sin vuelta atrás: alcanza para mirar qué se escribió. */
+  $transaction: async (run: (tx: unknown) => Promise<unknown>): Promise<unknown> => run(fakePrisma),
   whatsAppCloudMessage: new FakeTable(["wamid"], () => ({
     status: null,
     statusUpdatedAt: null,
@@ -221,6 +241,18 @@ export const fakePrisma = {
   leadActivity: new FakeTable(),
   user: new FakeTable(["email"], () => ({ deletedAt: null })),
   setting: new FakeTable(["key"]),
+  // Asistente del CRM (src/lib/crm-assistant).
+  product: new FakeTable(["sku"], () => ({ active: true, sku: null, stock: 0 })),
+  stockMovement: new FakeTable(),
+  sale: new FakeTable(["number"], () => ({ status: "PENDING", createdAt: new Date(0) })),
+  payment: new FakeTable(),
+  paymentPlan: new FakeTable(),
+  paymentAllocation: new FakeTable(),
+  saleReturn: new FakeTable(),
+  call: new FakeTable(),
+  crmTask: new FakeTable([], () => ({ done: false, createdAt: new Date(0) })),
+  crmTaskTag: new FakeTable(),
+  warrantyClaim: new FakeTable([], () => ({ status: "OPEN", resolutionNotes: null, createdAt: new Date(0), updatedAt: new Date(0) })),
 };
 
 export function resetFakePrisma(): void {

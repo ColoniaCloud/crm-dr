@@ -3304,7 +3304,9 @@ model WhatsAppAssistantMessage {
 
 /// Lo que el asistente de visitas tiene a medio hacer con cada uno: la visita
 /// que todavía no confirmó, o un resultado que no se sabe de qué visita es.
-/// Una fila por número y tipo (`id` = "visita:<número>" | "resultado:<número>").
+/// También el cambio en el CRM que espera su botón, y lo último que hablaron.
+/// Una fila por número y tipo (`id` = "visita:<número>" | "resultado:<número>" |
+/// "cambio:<número>" | "charla:<número>").
 model WhatsAppAssistantSession {
   id        String   @id
   /// Va en los botones: un toque sobre un mensaje viejo no coincide y no hace nada.

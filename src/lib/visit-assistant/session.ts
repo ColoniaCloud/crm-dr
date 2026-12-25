@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import type { Change } from "@/lib/crm-assistant/changes";
 import { prisma } from "@/lib/prisma";
 import { peerKey } from "@/lib/whatsapp/peer";
 
@@ -23,10 +24,29 @@ export type VisitDraft = {
 /** Un resultado que puede ser de más de una visita. */
 export type UnassignedResult = { text: string; noticeIds: string[] };
 
-type SessionData = { visita: VisitDraft; resultado: UnassignedResult };
+/** Un cambio en el CRM que espera el botón de Sí. */
+export type PendingChange = {
+  change: Change;
+  /** Lo que se le mostró, para poder repetirlo. */
+  summary: string;
+  /** Con qué usuario se pidió: si el número cambió de usuario, no vale. */
+  userId: string;
+};
+
+/** Lo último que se habló con el asistente del CRM, para que entienda "¿y el mes pasado?". */
+export type Talk = { turns: { role: "user" | "assistant"; content: string }[] };
+
+type SessionData = { visita: VisitDraft; resultado: UnassignedResult; cambio: PendingChange; charla: Talk };
 type Kind = keyof SessionData;
 
-const TTL_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+/** Un cambio vence rápido: lo que se le mostró (stock, saldos) envejece. */
+const TTL_MS: Record<Kind, number> = {
+  visita: 24 * HOUR_MS,
+  resultado: 24 * HOUR_MS,
+  cambio: HOUR_MS,
+  charla: 2 * HOUR_MS,
+};
 
 const idOf = (kind: Kind, from: string) => `${kind}:${peerKey(from)}`;
 
@@ -46,15 +66,17 @@ export async function saveSession<K extends Kind>(kind: K, from: string, data: S
   const fields = {
     token,
     data: data as unknown as Prisma.InputJsonValue,
-    expiresAt: new Date(now.getTime() + TTL_MS),
+    expiresAt: new Date(now.getTime() + TTL_MS[kind]),
   };
   const id = idOf(kind, from);
   await prisma.whatsAppAssistantSession.upsert({ where: { id }, create: { id, ...fields }, update: fields });
   return token;
 }
 
-export async function dropSession(kind: Kind, from: string): Promise<void> {
-  await prisma.whatsAppAssistantSession.deleteMany({ where: { id: idOf(kind, from) } });
+/** Devuelve si había algo pendiente. */
+export async function dropSession(kind: Kind, from: string): Promise<boolean> {
+  const { count } = await prisma.whatsAppAssistantSession.deleteMany({ where: { id: idOf(kind, from) } });
+  return count > 0;
 }
 
 /**

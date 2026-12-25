@@ -47,10 +47,10 @@ export type ReadContext = {
 const SYSTEM = `Leés los mensajes de WhatsApp que alguien del equipo de Kristall Film (láminas para vidrios y polarizado, Argentina) le escribe a su asistente de visitas, y devolvés los datos en JSON. No contestás el mensaje.
 
 - "intencion":
-  - "agendar": pide agendar una visita, o completa o corrige la visita que está en curso.
+  - "agendar": pide agendar una visita, o completa o corrige la visita que está en curso. Agendar una llamada, una tarea o un recordatorio es "otro".
   - "resultado": cuenta cómo le fue en una visita que ya hizo, o que no se hizo.
-  - "cancelar": no quiere seguir con la visita en curso, o pide cancelar o mover una ya agendada.
-  - "otro": cualquier otra cosa.
+  - "cancelar": no quiere seguir con la visita en curso, o pide cancelar o mover una ya agendada, o contesta que no a lo que el asistente le propuso guardar.
+  - "otro": cualquier otra cosa, como una consulta o un pedido sobre el CRM (contactos, llamadas, tareas, productos, stock, ventas, pagos, presupuestos, garantías), aunque haya una visita en curso.
 - "pedidoNuevo": true si pide una visita distinta de la que está en curso; false si la completa o la corrige. Sin visita en curso, true.
 - "cliente": el nombre, la empresa o el teléfono de a quién visita, tal como lo escribió y sin palabras de más ("con", "lo de", "el cliente"). null si no lo dice.
 - "fecha": YYYY-MM-DD, tomada de la lista de días. "El jueves", "este jueves" y "el jueves que viene" son el primer jueves después de hoy. "El jueves de la semana que viene" es el de la semana siguiente, contando desde el lunes. null si no dice el día.
