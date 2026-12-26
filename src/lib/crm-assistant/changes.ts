@@ -1,13 +1,18 @@
-import type { ContactType, ProductCategory, WarrantyClaimStatus } from "@prisma/client";
+import type { ContactType, Prisma, ProductCategory, WarrantyClaimStatus } from "@prisma/client";
 import { round2, toCents } from "@/lib/account";
 import { contactSearchConditions } from "@/lib/contact-search";
+import { crmUrl } from "@/lib/crm-assistant/format";
 import { createTask, isAdminRole, TaskError } from "@/lib/crm-tasks";
 import { canSeeFactoryCost } from "@/lib/money-visibility";
 import { createLogger } from "@/lib/logger";
+import { getUsdRate } from "@/lib/exchange-rate";
 import { logOperatorAction } from "@/lib/notifications";
 import { getSaleBalance, getSaleBalances, logPaymentCreated, PAYMENT_METHODS, registerPayment } from "@/lib/payments";
-import { formatUsd } from "@/lib/pricing";
+import { formatUsd, withPrices } from "@/lib/pricing";
 import { prisma } from "@/lib/prisma";
+import { calcQuote, type QuoteItemInput } from "@/lib/quote-calc";
+import { createQuote } from "@/lib/quotes";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import type { AssistantUser } from "@/lib/visit-assistant/config";
 import {
   contactName,
@@ -17,7 +22,7 @@ import {
   searchVisitContacts,
   type VisitContact,
 } from "@/lib/visit-assistant/contacts";
-import { arTime, longDate, readDateTime } from "@/lib/visit-assistant/time";
+import { arDate, arTime, longDate, readDateTime } from "@/lib/visit-assistant/time";
 
 const log = createLogger("lib/crm-assistant/changes");
 
@@ -41,6 +46,17 @@ export type Change =
   | { kind: "stock"; productId: string; before: number; delta: number; reason: string }
   | { kind: "claim"; claimId: string; before: string; status: WarrantyClaimStatus | null; notes: string | null }
   | { kind: "payment"; saleId: string; contactId: string; amount: number; method: string; reference: string | null; notes: string | null }
+  | {
+      kind: "quote";
+      contactId: string;
+      items: QuoteItemInput[];
+      /** Lo que se le mostró: si al guardar da otra cosa, no se guarda. */
+      total: number;
+      exchangeRate: number;
+      validUntil: string | null;
+      notes: string | null;
+      requiresFactura: boolean;
+    }
   | { kind: "call"; contactId: string; at: string; notes: string | null }
   | { kind: "task"; title: string; due: string | null; priority: string | null; assigneeId: string | null; contactId: string | null };
 
@@ -77,7 +93,7 @@ type Input = Record<string, unknown>;
 /** Algo que se le puede contar tal cual a la persona. No se guardó nada. */
 export class ChangeRefused extends Error {}
 
-const ADMIN_ONLY: ReadonlySet<Change["kind"]> = new Set(["product", "stock", "claim", "payment"]);
+const ADMIN_ONLY: ReadonlySet<Change["kind"]> = new Set(["product", "stock", "claim", "payment", "quote"]);
 const NO_PERMISSION = "Tu usuario del CRM no tiene permiso para eso: lo pueden hacer solo los administradores.";
 const MOVED = "Cambió mientras tanto, así que no guardé nada. Pedímelo de nuevo y te lo muestro actualizado.";
 
@@ -89,6 +105,7 @@ const PLANNERS: Record<string, { kind: Change["kind"]; plan: (input: Input, user
   update_stock: { kind: "stock", plan: planStock },
   update_warranty_claim: { kind: "claim", plan: planClaim },
   register_payment: { kind: "payment", plan: planPayment },
+  create_quote: { kind: "quote", plan: planQuote },
   schedule_call: { kind: "call", plan: planCall },
   create_task: { kind: "task", plan: planTask },
 };
@@ -123,6 +140,8 @@ export async function applyChange(change: Change, user: AssistantUser, now: Date
       return applyClaim(change, user, now);
     case "payment":
       return applyPayment(change, user, requestId);
+    case "quote":
+      return applyQuote(change, user);
     case "call":
       return applyCall(change, user, now);
     case "task":
@@ -319,7 +338,8 @@ async function applyStock(change: Extract<Change, { kind: "stock" }>, user: Assi
   return `Listo, ${product.name} quedó en ${after} unidades.`;
 }
 
-type FoundProduct = { id: string; name: string; sku: string | null; stock: number };
+const PRODUCT_FIELDS = { id: true, name: true, sku: true, stock: true, listPriceUsd: true, promoPriceUsd: true } as const;
+type FoundProduct = Prisma.ProductGetPayload<{ select: typeof PRODUCT_FIELDS }>;
 
 async function pickProduct(query: string | null): Promise<FoundProduct | { ask: string }> {
   if (!query) return { ask: "¿De qué producto? Pasame el nombre o el SKU." };
@@ -328,7 +348,7 @@ async function pickProduct(query: string | null): Promise<FoundProduct | { ask: 
       active: true,
       AND: words(query).map((word) => ({ OR: [{ name: { contains: word } }, { sku: { contains: word } }] })),
     },
-    select: { id: true, name: true, sku: true, stock: true },
+    select: PRODUCT_FIELDS,
     orderBy: { name: "asc" },
     take: SEARCH_LIMIT,
   });
@@ -513,6 +533,93 @@ async function pickSale(query: string | null): Promise<FoundSale | { ask: string
   if (owed.length === 1) return owed[0];
   if (owed.length === 0) return { ask: `No encontré ventas con saldo de «${query}».` };
   return { ask: several("ventas con saldo", query, owed.map((s) => `#${s.number} · ${s.client} · debe ${pesos(s.remaining)}`), "el número de venta") };
+}
+
+// ─── Presupuestos ────────────────────────────────────────────────────────────
+
+async function planQuote(input: Input, _user: AssistantUser, now: Date): Promise<Plan> {
+  const asked = Array.isArray(input.items) ? (input.items as Input[]) : [];
+  if (asked.length === 0) return { ask: "¿Qué productos lleva el presupuesto, y cuántos de cada uno?" };
+  const until = readDateTime(input.valid_until);
+  if (text(input.valid_until) && !until) return { ask: "No entendí hasta qué día vale. ¿Me decís la fecha?" };
+  if (until && arDate(until.at) < arDate(now)) return { ask: `El ${longDate(until.at, true)} ya pasó. ¿Hasta qué día vale el presupuesto?` };
+
+  await ensureUsdPrices();
+  const rate = (await getUsdRate())?.venta;
+  if (!rate) return { ask: "No pude leer la cotización del dólar, así que no puedo poner los precios. Probá de nuevo en un rato." };
+
+  // Lo que falte aclarar se pregunta todo junto, no de a un producto.
+  const doubts: string[] = [];
+  const contact = await pickContact(text(input.contact_search));
+  if ("ask" in contact) doubts.push(contact.ask);
+  const lines: { product: FoundProduct; item: QuoteItemInput }[] = [];
+  for (const line of asked) {
+    const found = await quoteLine(line, rate);
+    if ("ask" in found) doubts.push(found.ask);
+    else lines.push(found);
+  }
+  if ("ask" in contact || doubts.length) return { ask: doubts.join("\n\n") };
+
+  const items = lines.map((l) => l.item);
+  const { items: priced, subtotal, tagDiscount, discountTagLabel } = await calcQuote(contact.id, items, true);
+  const total = round2(subtotal - tagDiscount);
+  const notes = text(input.notes);
+  const requiresFactura = input.with_invoice === true;
+  const detail = lines.map(({ product, item }, i) => {
+    const off = item.discount ? ` − ${item.discount}%` : "";
+    return `• ${item.quantity} × ${product.name}: ${pesos(item.unitPrice)} c/u${off} = ${pesos(round2(priced[i].total))}`;
+  });
+  const short = lines.filter(({ product, item }) => item.quantity > product.stock).map(({ product }) => `${product.name} (quedan ${product.stock})`);
+
+  return {
+    change: {
+      kind: "quote", contactId: contact.id, items, total, exchangeRate: rate, validUntil: until?.at.toISOString() ?? null, notes, requiresFactura,
+    },
+    summary: [
+      summary("Crear un presupuesto", [["Para", describeContact(contact)]]),
+      detail.join("\n"),
+      summary(`Total: ${pesos(total)}, IVA incluido`, [
+        ["Descuento", tagDiscount > 0 ? `${pesos(tagDiscount)} · ${discountTagLabel}` : null],
+        ["Dólar", pesos(rate)],
+        ["Vale hasta", until ? longDate(until.at, true) : null],
+        ["Factura", requiresFactura ? "sí" : null],
+        ["Nota", notes],
+        ["Ojo, no alcanza el stock", short.join(", ")],
+      ]),
+    ].join("\n\n"),
+  };
+}
+
+async function quoteLine(line: Input, rate: number): Promise<{ product: FoundProduct; item: QuoteItemInput } | { ask: string }> {
+  const product = await pickProduct(text(line.product_search));
+  if ("ask" in product) return product;
+  const quantity = Number(line.quantity);
+  if (!Number.isInteger(quantity) || quantity <= 0) return { ask: `¿Cuántas unidades de ${product.name}? Tiene que ser un número entero.` };
+  const discount = line.discount_percent == null ? 0 : Number(line.discount_percent);
+  if (!(discount >= 0 && discount <= 100)) return { ask: `¿Qué porcentaje de descuento lleva ${product.name}?` };
+  const { price } = withPrices(product, rate);
+  if (price === null) return { ask: `${product.name} no tiene precio cargado. Cargáselo en el CRM y pedímelo de nuevo.` };
+  return { product, item: { productId: product.id, quantity, unitPrice: price, ...(discount ? { discount, discountType: "PERCENT" } : {}) } };
+}
+
+async function applyQuote(change: Extract<Change, { kind: "quote" }>, user: AssistantUser): Promise<string> {
+  const { contactId, items, total, exchangeRate, validUntil, notes, requiresFactura } = change;
+  const [contact] = await contactsById([contactId]);
+  if (!contact) throw new ChangeRefused("Esa ficha ya no está en el CRM, así que no guardé el presupuesto.");
+  const products = await prisma.product.count({ where: { id: { in: items.map((i) => i.productId) }, active: true } });
+  if (products !== new Set(items.map((i) => i.productId)).size) {
+    throw new ChangeRefused("Uno de los productos ya no está activo, así que no guardé el presupuesto.");
+  }
+  // El escalafón del cliente pudo cambiar: se guarda el total que se confirmó, o nada.
+  const now = await calcQuote(contactId, items, true);
+  if (toCents(round2(now.subtotal - now.tagDiscount)) !== toCents(total)) throw new ChangeRefused(`El descuento del cliente ${lower(MOVED)}`);
+
+  const quote = await createQuote({
+    contactId, userId: user.id, items, applyTier: true, exchangeRate, requiresFactura, validUntil: validUntil ? new Date(validUntil) : null, notes,
+  });
+  const name = contactName(contact);
+  await audit(user, "QUOTE_CREATED", "QUOTE", quote.id, `creó el presupuesto #${quote.number} para "${name}" por ${pesos(total)}`, `/quotes/${quote.id}`);
+  return `Listo, creé el presupuesto #${quote.number} para ${name} por ${pesos(total)}. Quedó en borrador: desde acá lo ves y lo enviás.\n${crmUrl(`/quotes/${quote.id}`)}`;
 }
 
 // ─── Agenda ──────────────────────────────────────────────────────────────────

@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getUsdRate } from "@/lib/exchange-rate";
-import { round2 } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
 import { logOperatorAction, notifyAdmins, escapeHtml } from "@/lib/notifications";
 import { z } from "zod";
 import { validateBody } from "@/lib/api-validation";
-import { calcQuote } from "@/lib/quote-calc";
+import { createQuote } from "@/lib/quotes";
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api/quotes");
 
@@ -84,40 +83,17 @@ export async function POST(request: Request) {
     if (!parsed.success) return parsed.response;
     const { contactId, items, validUntil, notes, requiresFactura, applyTier } = parsed.data;
 
-    // Descuentos a mano por ítem + el escalafón del cliente (src/lib/quote-calc.ts).
-    const { items: processedItems, subtotal, tagDiscount, discountTagLabel } =
-      await calcQuote(contactId, items, applyTier);
-    // Igual que las ventas: el precio de lista ya incluye el IVA. El
-    // presupuesto tiene que prometer el mismo numero que despues se cobra.
-    const total = round2(subtotal - tagDiscount);
-    const exchangeRate = (await getUsdRate())?.venta ?? null;
-
-    const quote = await prisma.quote.create({
-      data: {
-        contactId,
-        userId: session.user.id,
-        subtotal,
-        discount: tagDiscount,
-        tagDiscount,
-        discountTagLabel,
-        total,
-        exchangeRate,
-        requiresFactura: requiresFactura || false,
-        validUntil: validUntil ? new Date(validUntil) : null,
-        notes,
-        items: {
-          create: processedItems,
-        },
-      },
-      include: {
-        contact: {
-          select: { id: true, firstName: true, lastName: true, company: true, email: true, address: true, city: true, state: true },
-        },
-        items: {
-          include: { product: true },
-        },
-      },
+    const quote = await createQuote({
+      contactId,
+      userId: session.user.id,
+      items,
+      applyTier,
+      exchangeRate: (await getUsdRate())?.venta ?? null,
+      requiresFactura: requiresFactura || false,
+      validUntil: validUntil ? new Date(validUntil) : null,
+      notes,
     });
+    const total = Number(quote.total);
 
     const contactName = quote.contact.company || `${quote.contact.firstName} ${quote.contact.lastName}`.trim();
     const operatorName = session.user.name || "Operador";
