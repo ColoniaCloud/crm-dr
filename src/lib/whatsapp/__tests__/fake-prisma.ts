@@ -249,6 +249,7 @@ export const fakePrisma = {
   paymentPlan: new FakeTable(),
   paymentAllocation: new FakeTable(),
   saleReturn: new FakeTable(),
+  quote: new FakeTable([], () => ({ number: 101, status: "DRAFT" })),
   call: new FakeTable(),
   crmTask: new FakeTable([], () => ({ done: false, createdAt: new Date(0) })),
   crmTaskTag: new FakeTable(),

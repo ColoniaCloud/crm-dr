@@ -1,9 +1,9 @@
-import { runAssistant } from "@/lib/assistant-core";
+import { runAssistant, type AssistantResult } from "@/lib/assistant-core";
 import { applyChange, ChangeRefused, planChange } from "@/lib/crm-assistant/changes";
 import { clip, toWhatsApp } from "@/lib/crm-assistant/format";
 import { createLogger } from "@/lib/logger";
 import type { Context, Reply } from "@/lib/visit-assistant/flow";
-import { loadSession, saveSession, takeSession, type VisitDraft } from "@/lib/visit-assistant/session";
+import { loadSession, saveSession, takeSession, type Talk, type VisitDraft } from "@/lib/visit-assistant/session";
 import { arDate, arTime, readDateTime } from "@/lib/visit-assistant/time";
 
 const log = createLogger("lib/crm-assistant/talk");
@@ -21,6 +21,8 @@ const log = createLogger("lib/crm-assistant/talk");
 /** Tope de Meta para el texto de un mensaje con botones. */
 const MAX_BUTTON_TEXT = 1024;
 const MAX_TURNS = 12;
+/** Consultas intermedias por mensaje: alcanza para buscar un cliente y algunos productos. */
+const MAX_STEPS = 4;
 const MAX_TURN_TEXT = 1500;
 const QUESTION = "¿Lo guardo? Contestá con el botón.";
 const EXPIRED = "Ese mensaje ya no está activo, así que no guardé nada. Si todavía lo querés, pedímelo de nuevo.";
@@ -32,19 +34,31 @@ type VisitRequest = { visit: Pick<VisitDraft, "client" | "date" | "time" | "note
 export async function askCrm(text: string, ctx: Context): Promise<Reply | VisitRequest> {
   const { user, from, now } = ctx;
   const history = (await loadSession("charla", from, now))?.data.turns ?? [];
-  const { data, status, proposed } = await runAssistant({
-    message: text,
-    history,
-    actor: { userId: user.id, role: user.role },
-    internalFetchHeaders: {},
-    readOnly: true,
-  });
-  if (status !== 200) throw new Error(`El asistente del CRM contestó ${status}: ${data.error ?? ""}`);
+  const { data, proposed } = await think(text, history, user);
 
   if (proposed?.tool === "schedule_visit") return { visit: visitOf(proposed.input) };
   const reply = proposed ? await propose(proposed, ctx) : { text: toWhatsApp(data) || "¿Me lo decís de otra manera?" };
   await remember(text, reply.text, ctx);
   return reply;
+}
+
+/** Le deja al modelo hacer consultas intermedias antes de contestar o de proponer un cambio. */
+async function think(message: string, history: Talk["turns"], user: Context["user"]): Promise<AssistantResult> {
+  const previousSteps: NonNullable<Parameters<typeof runAssistant>[0]["previousSteps"]> = [];
+  for (;;) {
+    const result = await runAssistant({
+      message,
+      history,
+      actor: { userId: user.id, role: user.role },
+      internalFetchHeaders: {},
+      readOnly: true,
+      previousSteps,
+    });
+    if (result.status !== 200) throw new Error(`El asistente del CRM contestó ${result.status}: ${result.data.error ?? ""}`);
+    // Con los pasos agotados se muestra lo último que encontró.
+    if (!result.step || previousSteps.length >= MAX_STEPS) return result;
+    previousSteps.push({ ...result.step, result: toWhatsApp(result.data) });
+  }
 }
 
 async function propose(

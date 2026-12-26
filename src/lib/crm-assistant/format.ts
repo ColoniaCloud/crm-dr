@@ -50,6 +50,6 @@ function tableText({ columns, rows }: AssistantTableAction): string {
   return lines.join("\n");
 }
 
-function crmUrl(path: string): string {
+export function crmUrl(path: string): string {
   return `${(process.env.NEXTAUTH_URL || "https://crm.kristallfilm.com").replace(/\/$/, "")}${path}`;
 }

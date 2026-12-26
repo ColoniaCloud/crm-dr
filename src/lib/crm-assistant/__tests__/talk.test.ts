@@ -16,6 +16,10 @@ vi.mock("@/lib/notifications", () => ({
   notifyAdmins: async () => undefined,
   escapeHtml: (s: string) => s,
 }));
+const RATE = 1000;
+const getUsdRate = vi.fn();
+vi.mock("@/lib/exchange-rate", () => ({ getUsdRate: () => getUsdRate(), getRecentRates: async () => [RATE] }));
+vi.mock("@/lib/usd-price-migration", () => ({ ensureUsdPrices: async () => undefined }));
 vi.mock("@/lib/push", () => ({ createNotifications: async () => undefined }));
 vi.mock("@/lib/logger", () => {
   const noop = () => undefined;
@@ -80,8 +84,8 @@ const EZE = { id: "c1", leadNumber: 12, type: "CLIENT", firstName: "Ezequiel", l
 const contact = (over: Record<string, unknown> = {}) => fakePrisma.contact.create({ data: { ...EZE, ...over } });
 const sale = (number: number, total: number, over: Record<string, unknown> = {}) =>
   fakePrisma.sale.create({ data: { id: `s${number}`, number, total, contactId: "c1", contact: EZE, ...over } });
-const product = (id: string, name: string, sku: string, stock: number) =>
-  fakePrisma.product.create({ data: { id, name, sku, stock } });
+const product = (id: string, name: string, sku: string, stock: number, over: Record<string, unknown> = {}) =>
+  fakePrisma.product.create({ data: { id, name, sku, stock, listPriceUsd: 100, promoPriceUsd: null, ...over } });
 
 const payments = () => fakePrisma.payment.rows;
 /** Todo lo que un cambio podría escribir. */
@@ -95,6 +99,8 @@ beforeEach(async () => {
   readMessage.mockReset();
   createMessage.mockReset();
   logOperatorAction.mockClear();
+  getUsdRate.mockReset();
+  getUsdRate.mockResolvedValue({ venta: RATE });
   vi.stubEnv("ANTHROPIC_API_KEY", "clave-de-prueba");
   vi.stubEnv("NEXTAUTH_URL", "https://crm.ejemplo.com");
   vi.stubEnv("ASSISTANT_PHONE_NUMBER_ID", "300000000000003");
@@ -163,6 +169,7 @@ describe("nada se guarda sin el botón", () => {
     ["update_stock", { product_search: "Klass", quantity: -2 }],
     ["update_warranty_claim", { claim_search: "INST-1", status: "RESOLVED" }],
     ["register_payment", PAYMENT],
+    ["create_quote", { contact_search: "Eze", items: [{ product_search: "Klass", quantity: 2 }] }],
     ["schedule_call", { contact_search: "Eze", scheduled_date: "2026-12-28T10:00:00" }],
     ["create_task", { title: "Mandar el catálogo" }],
   ];
@@ -259,7 +266,7 @@ describe("nada se guarda sin el botón", () => {
   });
 
   it("un operador no puede ni pedir lo que es de administradores", async () => {
-    for (const [tool, input] of cases.filter(([t]) => /product|stock|warranty|payment/.test(t))) {
+    for (const [tool, input] of cases.filter(([t]) => /product|stock|warranty|payment|quote/.test(t))) {
       const reply = await ask(tool, input, OPERATOR);
       expect(reply.buttons).toBeUndefined();
       expect(reply.text).toContain("no tiene permiso");
@@ -386,6 +393,136 @@ describe("se confirma el registro exacto", () => {
     expect(confirm.text).toContain("Para: lunes 28 de diciembre de 2026");
     await tap(confirm, YES);
     expect(fakePrisma.crmTask.rows[0]).toMatchObject({ userId: "u2", assignedById: "u1", dueDate: new Date("2026-12-28T03:00:00Z") });
+  });
+});
+
+describe("presupuestos", () => {
+  const PLATA = { id: "t1", code: "PLATA", name: "Plata", type: "PERCENTAGE", value: 10, level: 1, active: true };
+  const quotes = () => fakePrisma.quote.rows;
+  const ofEze = (...items: Record<string, unknown>[]) => ({ contact_search: "Eze", items });
+
+  beforeEach(async () => {
+    await contact();
+    await product("p1", "Klass 20", "KL-20", 10);
+    await product("p2", "Keram 5", "KE-5", 1, { listPriceUsd: 200, promoPriceUsd: 150 });
+  });
+
+  it("pone el precio en pesos, el promocional y el total, y guarda eso mismo", async () => {
+    const confirm = await ask("create_quote", {
+      ...ofEze({ product_search: "klass", quantity: 3 }, { product_search: "KE-5", quantity: 2 }),
+      valid_until: "2027-01-15", notes: "Entrega en Lanús",
+    });
+    expect(confirm.text).toContain("Para: Eze Polarizados (Ezequiel Gómez)");
+    expect(confirm.text).toContain("• 3 × Klass 20: $100.000 c/u = $300.000");
+    expect(confirm.text).toContain("• 2 × Keram 5: $150.000 c/u = $300.000");
+    expect(confirm.text).toContain("Total: $600.000, IVA incluido");
+    expect(confirm.text).toContain("Dólar: $1.000");
+    expect(confirm.text).toContain("Vale hasta: viernes 15 de enero de 2027");
+    expect(confirm.text).toContain("no alcanza el stock: Keram 5 (quedan 1)");
+    expect(quotes()).toHaveLength(0);
+
+    const done = await tap(confirm, YES);
+    expect(done.text).toContain("presupuesto #101 para Eze Polarizados por $600.000");
+    expect(done.text).toContain(`https://crm.ejemplo.com/quotes/${quotes()[0].id}`);
+    expect(quotes()[0]).toMatchObject({
+      contactId: "c1", userId: "u1", status: "DRAFT", total: 600000, exchangeRate: RATE, requiresFactura: false, notes: "Entrega en Lanús",
+    });
+    expect((quotes()[0].items as { create: unknown[] }).create).toHaveLength(2);
+  });
+
+  it("aplica el escalafón del cliente y el descuento que se pidió", async () => {
+    await fakePrisma.contact.update({ where: { id: "c1" }, data: { discountTag: PLATA } });
+    const confirm = await ask("create_quote", ofEze({ product_search: "Klass", quantity: 2, discount_percent: 50 }));
+    // 200.000 − 50% = 100.000, y de eso el 10% del escalafón.
+    expect(confirm.text).toContain("$100.000 c/u − 50% = $100.000");
+    expect(confirm.text).toContain("Descuento: $10.000 · Escalafón Plata (10%)");
+    expect(confirm.text).toContain("Total: $90.000");
+    await tap(confirm, YES);
+    expect(quotes()[0]).toMatchObject({ subtotal: 100000, tagDiscount: 10000, total: 90000 });
+  });
+
+  it("pregunta junto todo lo que no está claro", async () => {
+    await product("p3", "Klass 35", "KL-35", 4);
+    const { text, buttons } = await ask("create_quote", {
+      contact_search: "Pepe", items: [{ product_search: "Klass", quantity: 1 }, { product_search: "Zafiro", quantity: 1 }],
+    });
+    expect(buttons).toBeUndefined();
+    expect(text).toContain("No encontré ningún contacto con «Pepe»");
+    expect(text).toContain("SKU KL-35");
+    expect(text).toContain("No encontré ningún producto activo con «Zafiro»");
+  });
+
+  it("sin precio, sin dólar o con una cantidad rara no lo ofrece", async () => {
+    await product("p4", "Nuevo", "NU-1", 5, { listPriceUsd: null });
+    expect((await ask("create_quote", ofEze({ product_search: "Nuevo", quantity: 1 }))).text).toContain("no tiene precio cargado");
+    expect((await ask("create_quote", ofEze({ product_search: "Klass", quantity: 1.5 }))).text).toContain("número entero");
+    expect((await ask("create_quote", ofEze())).text).toContain("¿Qué productos lleva");
+    getUsdRate.mockResolvedValue(null);
+    expect((await ask("create_quote", ofEze({ product_search: "Klass", quantity: 1 }))).text).toContain("cotización del dólar");
+  });
+
+  it("guarda los precios que se confirmaron, aunque se mueva el dólar", async () => {
+    const confirm = await ask("create_quote", ofEze({ product_search: "Klass", quantity: 1 }));
+    getUsdRate.mockResolvedValue({ venta: 2000 });
+    await tap(confirm, YES);
+    expect(quotes()[0]).toMatchObject({ total: 100000, exchangeRate: RATE });
+  });
+
+  it("si cambió el descuento del cliente o el producto ya no está, no guarda", async () => {
+    const first = await ask("create_quote", ofEze({ product_search: "Klass", quantity: 1 }));
+    await fakePrisma.contact.update({ where: { id: "c1" }, data: { discountTag: PLATA } });
+    expect((await tap(first, YES)).text).toContain("no guardé nada");
+    const second = await ask("create_quote", ofEze({ product_search: "Klass", quantity: 1 }));
+    await fakePrisma.product.update({ where: { id: "p1" }, data: { active: false } });
+    expect((await tap(second, YES)).text).toContain("ya no está activo");
+    expect(quotes()).toHaveLength(0);
+  });
+});
+
+describe("varios pasos en un mensaje", () => {
+  it("consulta, usa lo que volvió y recién ahí contesta", async () => {
+    await contact();
+    await sale(12, 80000, { payments: [] });
+    aiUses(["search_contacts", { contact_type: "ALL", search: "Eze", seguir: true }]);
+    aiUses(["list_pending_balances", { seguir: true }]);
+    aiUses(["answer_only", { message: "Eze debe $80.000 y está en Lanús." }]);
+    const reply = await write("¿cuánto me debe Eze y dónde está?");
+    expect(reply.text).toBe("Eze debe $80.000 y está en Lanús.");
+
+    expect(createMessage).toHaveBeenCalledTimes(3);
+    const sent = createMessage.mock.calls[2][0].messages;
+    expect(sent).toHaveLength(5);
+    expect(sent[1]).toMatchObject({ role: "assistant", content: [{ type: "tool_use", name: "search_contacts" }] });
+    expect(sent[2].content[0]).toMatchObject({ type: "tool_result", tool_use_id: "t0" });
+    expect(sent[2].content[0].content).toContain("Eze Polarizados");
+    expect(sent[4].content[0].content).toContain("$80.000");
+  });
+
+  it("puede terminar en un cambio, que igual espera el botón", async () => {
+    await contact();
+    await sale(12, 80000, { payments: [] });
+    aiUses(["search_sales", { search: "Eze", seguir: true }]);
+    aiUses(["register_payment", { ...PAYMENT, sale_search: "12" }]);
+    const confirm = await write("...");
+    expect(payments()).toHaveLength(0);
+    await tap(confirm, YES);
+    expect(payments()).toHaveLength(1);
+  });
+
+  it("si usa dos herramientas a la vez, cada una tiene su resultado", async () => {
+    aiUses(["search_contacts", { contact_type: "ALL", search: "x", seguir: true }], ["search_quotes", { seguir: true }]);
+    aiUses(["answer_only", { message: "Nada." }]);
+    await write("...");
+    const results = createMessage.mock.calls[1][0].messages[2].content;
+    expect(results.map((r: { tool_use_id: string }) => r.tool_use_id)).toEqual(["t0", "t1"]);
+    expect(results[1].content).toContain("No se ejecutó");
+  });
+
+  it("no da vueltas sin fin: a los cuatro pasos muestra lo último", async () => {
+    await contact();
+    for (let i = 0; i < 6; i++) aiUses(["search_contacts", { contact_type: "ALL", search: "Eze", message: "Esto encontré:", seguir: true }]);
+    expect((await write("...")).text).toContain("Eze Polarizados");
+    expect(createMessage).toHaveBeenCalledTimes(5);
   });
 });
 

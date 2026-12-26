@@ -43,7 +43,7 @@ export type Reply = { text: string; buttons?: { id: string; title: string }[] };
 const HELP =
   "Puedo agendarte visitas. Escribime, por ejemplo: «agendar visita el jueves a las 10 con Juan Pérez».";
 const CRM_HELP =
-  "También podés preguntarme por contactos, ventas, saldos, stock o garantías, y pedirme que anote una llamada, una tarea o un pago.";
+  "También podés preguntarme por contactos, ventas, saldos, stock o garantías, y pedirme que arme un presupuesto o que anote una llamada, una tarea o un pago.";
 const EXPIRED = "Ese mensaje ya no está activo. Si querés agendar la visita, escribímela de nuevo.";
 /** El tope de WhatsApp para el título de un botón. */
 const BUTTON_TITLE = 20;
