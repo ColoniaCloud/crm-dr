@@ -16,6 +16,7 @@ import { resolveSaleDiscount } from "@/lib/discount-tags";
 import { getOperatorDiscountMaxPct } from "@/lib/discount-settings";
 import { validateBody } from "@/lib/api-validation";
 import { serializeSaleDetail } from "@/lib/mobile-sale";
+import { mobileSalesWhere } from "@/lib/mobile-sales-filter";
 import { computeSaleRemaining, sumCreditedReturns } from "@/lib/account-calc";
 import { createLogger } from "@/lib/logger";
 import { REMITO_SUMMARY_SELECT } from "@/lib/remito-document";
@@ -64,10 +65,9 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const contactId = searchParams.get("contactId") || undefined;
 
     const sales = await prisma.sale.findMany({
-      where: contactId ? { contactId } : undefined,
+      where: mobileSalesWhere(searchParams),
       take: 50,
       // `status` viaja para que la app pueda distinguir una venta anulada de
       // una viva: antes el badge salia solo del saldo y una CANCELLED se
