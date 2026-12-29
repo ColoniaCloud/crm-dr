@@ -7,6 +7,7 @@ import {
   cacheVerifiedKey,
   shouldTouchLastUsed,
 } from "@/lib/api-key-cache";
+import { anotarUltimoUso } from "@/lib/api-key-last-used";
 import { rateLimit } from "@/lib/rate-limit";
 import { clientIp } from "@/lib/request-ip";
 
@@ -36,10 +37,12 @@ export async function verifyWarrantyApiKey(request: Request) {
     });
     if (client) {
       if (shouldTouchLastUsed(key)) {
-        await prismaReal.warrantyApiClient.update({
-          where: { id: client.id },
-          data: { lastUsedAt: new Date() },
-        });
+        await anotarUltimoUso(() =>
+          prismaReal.warrantyApiClient.update({
+            where: { id: client.id },
+            data: { lastUsedAt: new Date() },
+          })
+        );
       }
       return client;
     }
@@ -52,10 +55,12 @@ export async function verifyWarrantyApiKey(request: Request) {
   for (const client of clients) {
     if (await bcrypt.compare(key, client.apiKeyHash)) {
       cacheVerifiedKey(key, client.id);
-      await prismaReal.warrantyApiClient.update({
-        where: { id: client.id },
-        data: { lastUsedAt: new Date() },
-      });
+      await anotarUltimoUso(() =>
+        prismaReal.warrantyApiClient.update({
+          where: { id: client.id },
+          data: { lastUsedAt: new Date() },
+        })
+      );
       return client;
     }
   }

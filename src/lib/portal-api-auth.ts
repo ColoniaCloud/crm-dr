@@ -28,6 +28,7 @@ import {
   cacheVerifiedKey,
   shouldTouchLastUsed,
 } from "@/lib/api-key-cache";
+import { anotarUltimoUso } from "@/lib/api-key-last-used";
 import { rateLimit } from "@/lib/rate-limit";
 import { clientIp } from "@/lib/request-ip";
 import {
@@ -65,10 +66,12 @@ export async function verifyPortalApiKey(request: Request) {
     // va a encontrar): la caché acelera, no autoriza.
     if (client) {
       if (shouldTouchLastUsed(key)) {
-        await prismaReal.portalApiClient.update({
-          where: { id: client.id },
-          data: { lastUsedAt: new Date() },
-        });
+        await anotarUltimoUso(() =>
+          prismaReal.portalApiClient.update({
+            where: { id: client.id },
+            data: { lastUsedAt: new Date() },
+          })
+        );
       }
       return client;
     }
@@ -83,10 +86,12 @@ export async function verifyPortalApiKey(request: Request) {
   for (const client of clients) {
     if (await bcrypt.compare(key, client.apiKeyHash)) {
       cacheVerifiedKey(key, client.id);
-      await prismaReal.portalApiClient.update({
-        where: { id: client.id },
-        data: { lastUsedAt: new Date() },
-      });
+      await anotarUltimoUso(() =>
+        prismaReal.portalApiClient.update({
+          where: { id: client.id },
+          data: { lastUsedAt: new Date() },
+        })
+      );
       return client;
     }
   }
