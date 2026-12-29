@@ -1,0 +1,72 @@
+[
+  {
+    "slug": "klass",
+    "nombre": "Klass",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "kron",
+    "nombre": "Kron",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "kryon",
+    "nombre": "Kryon",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "kore",
+    "nombre": "Kore",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "karbon",
+    "nombre": "Karbon",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "keramx",
+    "nombre": "KeramX",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "krypton",
+    "nombre": "Krypton",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "ppf",
+    "nombre": "PPF",
+    "capitulo": "Automotriz"
+  },
+  {
+    "slug": "kaiser",
+    "nombre": "Kaiser",
+    "capitulo": "Arquitectura"
+  },
+  {
+    "slug": "kreflect",
+    "nombre": "KReflect Silver",
+    "capitulo": "Arquitectura"
+  },
+  {
+    "slug": "klear",
+    "nombre": "Klear",
+    "capitulo": "Arquitectura"
+  },
+  {
+    "slug": "knight",
+    "nombre": "KNight",
+    "capitulo": "Arquitectura"
+  },
+  {
+    "slug": "kwhite",
+    "nombre": "KWhite Matte",
+    "capitulo": "Arquitectura"
+  },
+  {
+    "slug": "kdecor",
+    "nombre": "KDecor Stripe",
+    "capitulo": "Arquitectura"
+  }
+]

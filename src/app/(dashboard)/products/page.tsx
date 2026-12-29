@@ -24,6 +24,7 @@ import {
 } from "@/components/icons";
 import { ProductPrice } from "@/components/products/product-price";
 import { ImportWebCatalog } from "@/components/products/import-web-catalog";
+import { ProductMaterials } from "@/components/products/product-materials";
 import { CategoryIcon } from "@/components/products/category-icon";
 import { WebStatusBadge } from "@/components/products/web-status-badge";
 
@@ -253,10 +254,11 @@ export default function ProductsPage() {
     <div className="space-y-6">
 
       {/* Header */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl sm:text-3xl font-bold">Productos / Stock</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {session?.user?.role === "SUPERADMIN" && <ImportWebCatalog onImported={fetchProducts} />}
+          <ProductMaterials />
           <Button variant="outline" className="gap-2" asChild>
             <Link href="/price-list">
               <Receipt size={16} />
