@@ -6,6 +6,7 @@ import { requireRole } from "@/lib/api-auth";
 import { calcQuote } from "@/lib/quote-calc";
 import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
+import { createSaleTx } from "@/lib/sale-create";
 const log = createLogger("api/quotes/[id]");
 
 export async function GET(
@@ -160,9 +161,20 @@ export async function POST(
 
     const tax = quote.exchangeRate === null ? 0 : Number(quote.tax);
     const result = await prisma.$transaction(async (tx) => {
-      // a. Create a Sale from the quote data
-      const sale = await tx.sale.create({
-        data: {
+      // a. Reclamar el presupuesto antes que nada. El control de arriba corre
+      // fuera de la transacción: con dos clics a la vez pasaban los dos y
+      // quedaban dos ventas. El segundo espera esta fila y no la encuentra libre.
+      const { count } = await tx.quote.updateMany({
+        where: { id, status: { not: "CONVERTED" } },
+        data: { status: "CONVERTED" },
+      });
+      if (count === 0) return null;
+
+      // b. La venta, con su remito. Queda PENDING, como en todas las puertas: el
+      // stock recién se mueve (y se asignan los rollos) al CONFIRMAR, con
+      // confirmSale() de src/lib/sales.ts. Convierte al lead en cliente.
+      const { sale } = await createSaleTx(tx, {
+        datos: {
           contactId: quote.contactId,
           userId: quote.userId,
           requiresFactura: quote.requiresFactura,
@@ -177,56 +189,30 @@ export async function POST(
           total: Number(quote.subtotal) - Number(quote.discount) + tax,
           exchangeRate: quote.exchangeRate,
           notes: quote.notes,
-          items: {
-            // b. Create SaleItems from QuoteItems
-            create: quote.items.map((item) => ({
-              productId: item.productId,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              total: item.total,
-              // El escalafón que se le prometió en el presupuesto, tal cual.
-              tagDiscount: item.tagDiscount,
-              discountTagLabel: item.discountTagLabel,
-            })),
-          },
         },
-        include: {
-          items: true,
-        },
+        items: quote.items.map((item) => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          total: item.total,
+          // El escalafón que se le prometió en el presupuesto, tal cual.
+          tagDiscount: item.tagDiscount,
+          discountTagLabel: item.discountTagLabel,
+        })),
+        action: "save",
       });
 
-      // c. Create a Remito for the sale
-      await tx.remito.create({
-        data: {
-          saleId: sale.id,
-        },
-      });
-
-      // d. Stock doesn't move here — the Sale is created PENDING, same as
-      // every other creation path. It only moves (and warranty rolls get
-      // assigned) when the sale is CONFIRMED, via confirmSale() in
-      // src/lib/sales.ts. This also fixes a pre-existing gap: sales created
-      // this way never used to get a warranty roll linked at all.
-
-      // e. Convert the contact from LEAD to CLIENT if they're a LEAD
-      if (quote.contact.type === "LEAD") {
-        await tx.contact.update({
-          where: { id: quote.contactId },
-          data: { type: "CLIENT" },
-        });
-      }
-
-      // f. Update quote status to CONVERTED and set convertedToSaleId
+      // c. Dejar anotado a qué venta fue a parar.
       const updatedQuote = await tx.quote.update({
         where: { id },
-        data: {
-          status: "CONVERTED",
-          convertedToSaleId: sale.id,
-        },
+        data: { convertedToSaleId: sale.id },
       });
 
       return { sale, quote: updatedQuote };
     });
+    if (!result) {
+      return NextResponse.json({ error: "Quote already converted" }, { status: 400 });
+    }
 
     const cName = quote.contact.company || `${quote.contact.firstName} ${quote.contact.lastName}`.trim();
     await logOperatorAction({ userId: session.user.id, action: "CONVERT_QUOTE", entityType: "QUOTE", entityId: id, description: `Convirtió presupuesto #${quote.number} de "${cName}" a venta`, link: `/sales/${result.sale.id}` });

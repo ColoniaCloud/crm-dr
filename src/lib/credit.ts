@@ -2,6 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { computeSaleRemaining, sumCreditedReturns } from "@/lib/account-calc";
 import type { Prisma } from "@prisma/client";
 
+type Tx = Prisma.TransactionClient;
+
 export interface CreditCheckResult {
   ok: boolean;
   code?: "NO_CREDIT_TIER" | "CREDIT_LIMIT_EXCEEDED";
@@ -63,9 +65,10 @@ function ventasAPlazo(excluirVentaId?: string): Prisma.SaleWhereInput {
  */
 export async function getCreditBalance(
   contactId: string,
-  opciones: { excluirVentaId?: string } = {}
+  opciones: { excluirVentaId?: string } = {},
+  tx: Tx = prisma
 ): Promise<number> {
-  const sales = await prisma.sale.findMany({
+  const sales = await tx.sale.findMany({
     where: { contactId, ...ventasAPlazo(opciones.excluirVentaId) },
     select: { total: true, payments: { select: { amount: true } }, returns: { select: { total: true, refund: true } }, },
   });
@@ -91,8 +94,22 @@ export async function getCreditBalance(
 export const getConsignmentBalance = getCreditBalance;
 
 /**
- * Gate de crédito. Read-only — llamar **antes** de abrir la transacción que
- * crea o modifica, nunca adentro.
+ * Bloquea la fila del cliente. Todo lo que otorga crédito (consignación, plan de
+ * cuotas) la toma antes de mirar el saldo, así dos operaciones simultáneas no
+ * usan el mismo cupo.
+ *
+ * Tiene que ir antes de cualquier lectura común de la transacción: con
+ * `innodb_snapshot_isolation`, leer primero deja el saldo viejo o hace fallar el
+ * bloqueo. Si además hay una venta existente que bloquear, va primero la venta
+ * (es el orden que ya usan los cobros y las devoluciones).
+ */
+export async function lockContact(tx: Tx, contactId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM contacts WHERE id = ${contactId} FOR UPDATE`;
+}
+
+/**
+ * Gate de crédito, sin bloqueo: para **consultar**. Para otorgar crédito se usa
+ * `checkCreditTx` dentro de la transacción que escribe.
  *
  * Dos formas de fallar:
  *   - `NO_CREDIT_TIER`: el contacto no tiene escalafón. Quien llama lo expone
@@ -104,12 +121,22 @@ export const getConsignmentBalance = getCreditBalance;
  * existe (armar un plan sobre una venta ya creada): sin excluirla, su propio
  * monto se cuenta dos veces y el control rechaza de más.
  */
-export async function checkCredit(
+export function checkCredit(
   contactId: string,
   montoAOtorgar: number,
   opciones: { excluirVentaId?: string } = {}
 ): Promise<CreditCheckResult> {
-  const contact = await prisma.contact.findUnique({
+  return checkCreditTx(prisma, contactId, montoAOtorgar, opciones);
+}
+
+/** El mismo control dentro de una transacción que ya llamó a `lockContact`. */
+export async function checkCreditTx(
+  tx: Tx,
+  contactId: string,
+  montoAOtorgar: number,
+  opciones: { excluirVentaId?: string } = {}
+): Promise<CreditCheckResult> {
+  const contact = await tx.contact.findUnique({
     where: { id: contactId },
     include: { creditTier: true },
   });
@@ -122,7 +149,7 @@ export async function checkCredit(
     };
   }
 
-  const balance = await getCreditBalance(contactId, opciones);
+  const balance = await getCreditBalance(contactId, opciones, tx);
   const limit = Number(contact.creditTier.limit);
   const projected = balance + montoAOtorgar;
   const tier = {

@@ -139,11 +139,14 @@ export async function PUT(
       where: { id },
       include: {
         contact: { select: { firstName: true, lastName: true, company: true } },
+        items: { select: { productId: true } },
       },
     });
     if (!existing) {
       return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
     }
+    // Los productos se necesitan antes de abrir la transacción, para bloquearlos.
+    const productIds = existing.items.map((i) => i.productId);
 
     const body = await request.json();
     const { status, ...rest } = body as { status?: string; [key: string]: unknown };
@@ -170,11 +173,11 @@ export async function PUT(
 
       await prisma.$transaction(async (tx) => {
         if (status === "CONFIRMED") {
-          const r = await confirmSale(tx, id, session.user.id);
+          const r = await confirmSale(tx, id, productIds, session.user.id);
           sinRollo = r.sinRollo;
           reciénConfirmada = true;
         } else if (status === "CANCELLED") {
-          const restored = await restoreSaleStock(tx, id, session.user.id, `Venta #${existing.number} cancelada`);
+          const restored = await restoreSaleStock(tx, id, { status: existing.status, productIds }, session.user.id, `Venta #${existing.number} cancelada`);
           if (!restored.ok) throw new Error(restored.error);
           await tx.sale.update({ where: { id }, data: { status: "CANCELLED", ...rest } });
         } else {
@@ -381,7 +384,10 @@ export async function DELETE(
 
     const sale = await prisma.sale.findUnique({
       where: { id },
-      include: { contact: { select: { firstName: true, lastName: true, company: true } } },
+      include: {
+        contact: { select: { firstName: true, lastName: true, company: true } },
+        items: { select: { productId: true } },
+      },
     });
 
     if (!sale) {
@@ -394,7 +400,8 @@ export async function DELETE(
       // or DELIVERED — same logic CANCELLED uses via PUT. Also blocks (and
       // rolls back the whole delete) if the sale has money collected: before,
       // this line deleted the payments and, by cascade, their audit history.
-      const restored = await restoreSaleStock(tx, id, session.user.id, `Venta #${sale.number} eliminada`);
+      const vista = { status: sale.status, productIds: sale.items.map((i) => i.productId) };
+      const restored = await restoreSaleStock(tx, id, vista, session.user.id, `Venta #${sale.number} eliminada`);
       if (!restored.ok) throw new Error(restored.error);
       // Lo que queda son pagos netos en cero (cobrados y devueltos en
       // efectivo): sin esto el FK de payments frena el borrado.

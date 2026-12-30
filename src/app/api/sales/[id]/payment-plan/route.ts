@@ -11,7 +11,8 @@ import {
   computeInstallmentStatus,
   rebuildAllocations,
 } from "@/lib/account";
-import { checkCredit } from "@/lib/credit";
+import { checkCreditTx, lockContact } from "@/lib/credit";
+import { lockSale } from "@/lib/payments";
 
 const log = createLogger("api/sales/[id]/payment-plan");
 
@@ -117,59 +118,77 @@ export async function POST(
   try {
     const sale = await prisma.sale.findUnique({
       where: { id },
-      include: {
-        contact: { select: { firstName: true, lastName: true, company: true } },
-        paymentPlan: { select: { id: true, status: true } },
-      },
+      include: { contact: { select: { firstName: true, lastName: true, company: true } } },
     });
     if (!sale) {
       return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
     }
-    if (sale.status === "CANCELLED") {
-      return NextResponse.json(
-        { error: "No se puede armar un plan de cuotas sobre una venta anulada" },
-        { status: 400 }
-      );
-    }
-    if (sale.paymentPlan && sale.paymentPlan.status === "ACTIVE") {
-      return NextResponse.json(
-        { error: "Esta venta ya tiene un plan de cuotas activo. Cancelalo antes de crear otro." },
-        { status: 409 }
-      );
-    }
 
-    const total = financedTotal ?? Number(sale.total);
+    // Los controles van adentro, con la venta y el cliente bloqueados: afuera,
+    // dos pedidos a la vez pasaban los dos (el mismo cupo usado dos veces, o dos
+    // planes para una venta). Primero la venta y después el cliente, que es el
+    // orden de un cobro: bloquea la venta y el alta del pago toca al cliente.
+    const resultado = await prisma.$transaction(async (tx) => {
+      await lockSale(tx, id);
+      await lockContact(tx, sale.contactId);
 
-    // Se excluye ESTA venta del saldo: si ya venía contando como crédito
-    // —porque es CONSIGNMENT, o porque se está reemplazando un plan anterior—
-    // sumarla otra vez la contaría dos veces y rechazaría de más.
-    const credit = await checkCredit(sale.contactId, total, { excluirVentaId: sale.id });
-    if (!credit.ok) {
-      return NextResponse.json(
-        {
-          error:
-            credit.code === "NO_CREDIT_TIER"
-              ? "Este cliente no tiene un escalafón de crédito asignado, así que no se le puede financiar una venta. Asignale uno en su ficha."
-              : credit.error,
-          code: credit.code,
-          balance: credit.balance,
-          limit: credit.limit,
-        },
-        { status: 400 }
-      );
-    }
+      const actual = await tx.sale.findUnique({
+        where: { id },
+        include: { paymentPlan: { select: { id: true, status: true } } },
+      });
+      if (!actual) {
+        return { rechazo: NextResponse.json({ error: "Venta no encontrada" }, { status: 404 }) };
+      }
+      if (actual.status === "CANCELLED") {
+        return {
+          rechazo: NextResponse.json(
+            { error: "No se puede armar un plan de cuotas sobre una venta anulada" },
+            { status: 400 }
+          ),
+        };
+      }
+      if (actual.paymentPlan && actual.paymentPlan.status === "ACTIVE") {
+        return {
+          rechazo: NextResponse.json(
+            { error: "Esta venta ya tiene un plan de cuotas activo. Cancelalo antes de crear otro." },
+            { status: 409 }
+          ),
+        };
+      }
 
-    const cuotas = buildInstallmentSchedule({
-      total,
-      installmentCount,
-      frequency,
-      firstDueDate: primerVto,
-    });
+      const total = financedTotal ?? Number(actual.total);
 
-    const plan = await prisma.$transaction(async (tx) => {
+      // Se excluye ESTA venta del saldo: si ya venía contando como crédito
+      // —porque es CONSIGNMENT, o porque se está reemplazando un plan anterior—
+      // sumarla otra vez la contaría dos veces y rechazaría de más.
+      const credit = await checkCreditTx(tx, actual.contactId, total, { excluirVentaId: actual.id });
+      if (!credit.ok) {
+        return {
+          rechazo: NextResponse.json(
+            {
+              error:
+                credit.code === "NO_CREDIT_TIER"
+                  ? "Este cliente no tiene un escalafón de crédito asignado, así que no se le puede financiar una venta. Asignale uno en su ficha."
+                  : credit.error,
+              code: credit.code,
+              balance: credit.balance,
+              limit: credit.limit,
+            },
+            { status: 400 }
+          ),
+        };
+      }
+
+      const cuotas = buildInstallmentSchedule({
+        total,
+        installmentCount,
+        frequency,
+        firstDueDate: primerVto,
+      });
+
       // Un plan cancelado se reemplaza; sus cuotas se van por cascada.
-      if (sale.paymentPlan) {
-        await tx.paymentPlan.delete({ where: { id: sale.paymentPlan.id } });
+      if (actual.paymentPlan) {
+        await tx.paymentPlan.delete({ where: { id: actual.paymentPlan.id } });
       }
 
       const creado = await tx.paymentPlan.create({
@@ -196,8 +215,10 @@ export async function POST(
       // previos mostraría todas las cuotas impagas.
       await rebuildAllocations(id, tx);
 
-      return creado;
+      return { plan: creado };
     });
+    if ("rechazo" in resultado) return resultado.rechazo;
+    const { plan } = resultado;
 
     const cName = sale.contact.company || `${sale.contact.firstName} ${sale.contact.lastName}`.trim();
     await logOperatorAction({

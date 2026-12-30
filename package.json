@@ -11,6 +11,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "db:generate": "npx prisma generate",
     "db:push": "npx prisma db push",
     "db:push:demo": "node scripts/db-demo.mjs",

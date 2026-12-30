@@ -34,9 +34,11 @@ export interface ConfirmSaleResult {
 export async function confirmSale(
   tx: Tx,
   saleId: string,
+  productIds: string[],
   userId: string,
   reasonSuffix = ""
 ): Promise<ConfirmSaleResult> {
+  const stock = await lockSaleAndProducts(tx, saleId, productIds);
   const sale = await tx.sale.findUnique({
     where: { id: saleId },
     include: { items: true },
@@ -59,11 +61,14 @@ export async function confirmSale(
       });
       continue;
     }
-    if (!product || product.stock < item.quantity) {
+    // El stock sale de la lectura bloqueada, y se va descontando acá: un mismo
+    // producto puede venir en dos líneas.
+    const stockBefore = stock.get(item.productId);
+    if (!product || stockBefore === undefined || stockBefore < item.quantity) {
       throw new Error(`Stock insuficiente para ${product?.name ?? item.productId}`);
     }
-    const stockBefore = product.stock;
     const stockAfter = stockBefore - item.quantity;
+    stock.set(item.productId, stockAfter);
     await tx.product.update({ where: { id: item.productId }, data: { stock: stockAfter } });
     // Foto del costo al momento en que sale la mercadería: Product.cost es un
     // promedio que se mueve con cada OC recibida, y el balance de Control de
@@ -125,6 +130,40 @@ export async function confirmSale(
   return { sinRollo };
 }
 
+/**
+ * Bloquea las filas de los productos y devuelve su stock actual.
+ *
+ * Una por una y ordenadas por id: con un `IN` sobre una tabla chica el motor
+ * puede recorrerla entera y bloquear todo el catálogo, y sin un orden común dos
+ * ventas con los mismos productos al revés se traban entre sí.
+ */
+export async function lockProducts(tx: Tx, productIds: string[]): Promise<Map<string, number>> {
+  const stock = new Map<string, number>();
+  for (const id of [...new Set(productIds)].sort()) {
+    const [fila] = await tx.$queryRaw<{ stock: number }[]>`SELECT stock FROM products WHERE id = ${id} FOR UPDATE`;
+    if (fila) stock.set(id, Number(fila.stock));
+  }
+  return stock;
+}
+
+/**
+ * Lo primero que tiene que hacer una transacción que mueve el stock de una venta
+ * existente: bloquear la venta y después sus productos, **antes de cualquier
+ * lectura común**. La base usa `innodb_snapshot_isolation`: si se lee primero y
+ * otro cambia la fila en el medio, el bloqueo falla con «Record has changed
+ * since last read».
+ *
+ * Por eso `productIds` se lee antes de abrir la transacción: a una venta no se
+ * le agregan líneas después de creada. No se buscan acá con un `FOR UPDATE`
+ * sobre `sale_items` porque ese bloqueo abarca también el hueco del índice donde
+ * se insertan las líneas de las ventas nuevas, y se trabaría con un alta que ya
+ * tiene el producto bloqueado.
+ */
+export async function lockSaleAndProducts(tx: Tx, saleId: string, productIds: string[]): Promise<Map<string, number>> {
+  await lockSale(tx, saleId);
+  return lockProducts(tx, productIds);
+}
+
 /** El costo de un corte: la parte proporcional del costo del rollo. */
 function costoDelCorte(cost: unknown, meters: number, largo: number): number | null {
   if (cost == null || !(largo > 0)) return null;
@@ -149,15 +188,21 @@ function costoDelCorte(cost: unknown, meters: number, largo: number): number | n
 export async function restoreSaleStock(
   tx: Tx,
   saleId: string,
+  vista: { status: string; productIds: string[] },
   userId: string,
   reason: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await lockSale(tx, saleId);
+  const stock = await lockSaleAndProducts(tx, saleId, vista.productIds);
   const sale = await tx.sale.findUnique({
     where: { id: saleId },
     include: { items: true },
   });
   if (!sale) return { ok: true };
+  // Dos anulaciones a la vez: la segunda espera el bloqueo y encuentra la venta
+  // ya anulada. Sin este control devolvería el stock dos veces.
+  if (sale.status !== vista.status) {
+    return { ok: false, error: "La venta cambió mientras se procesaba. Volvé a intentarlo." };
+  }
 
   // Con plata cobrada no se anula ni se borra. La cuenta corriente ignora los
   // pagos de una venta anulada, así que la plata desaparecía: el cliente pagó,
@@ -188,14 +233,17 @@ export async function restoreSaleStock(
     await tx.paymentPlan.update({ where: { id: plan.id }, data: { status: "CANCELLED" } });
   }
 
-  if (sale.status === "PENDING") return { ok: true };
+  // PENDING nunca descontó stock, y CANCELLED ya lo devolvió al anularse: eliminar
+  // después una venta anulada lo sumaba por segunda vez.
+  if (sale.status === "PENDING" || sale.status === "CANCELLED") return { ok: true };
 
   for (const item of sale.items) {
     const product = await tx.product.findUnique({ where: { id: item.productId } });
     // Por metro: los cortes se borran abajo y los metros vuelven al rollo abierto.
-    if (!product || item.meters) continue;
-    const stockBefore = product.stock;
+    const stockBefore = stock.get(item.productId);
+    if (!product || stockBefore === undefined || item.meters) continue;
     const stockAfter = stockBefore + item.quantity;
+    stock.set(item.productId, stockAfter);
     await tx.product.update({ where: { id: item.productId }, data: { stock: stockAfter } });
     await tx.stockMovement.create({
       data: {

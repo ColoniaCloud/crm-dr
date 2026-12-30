@@ -3,20 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { getUsdRate } from "@/lib/exchange-rate";
 import { round2 } from "@/lib/pricing";
 import { auth } from "@/lib/auth";
-import { sendNotification, escapeHtml, logOperatorAction, notifyAdmins } from "@/lib/notifications";
-import { notifyNewPurchase } from "@/lib/client-portal";
-import { checkConsignmentCredit } from "@/lib/credit";
+import { escapeHtml } from "@/lib/notifications";
 import { resolveSaleDiscount } from "@/lib/discount-tags";
-import { confirmSale } from "@/lib/sales";
-import { avisarFacturaPendiente } from "@/lib/factura-notify";
+import { createSaleTx, afterSaleCreated, CreditoRechazado, StockInsuficiente } from "@/lib/sale-create";
 import { z } from "zod";
 import { validateBody } from "@/lib/api-validation";
 import { createLogger } from "@/lib/logger";
 import { REMITO_SUMMARY_SELECT } from "@/lib/remito-document";
 const log = createLogger("api/sales");
-
-/** confirmSale no pudo descontar: la venta no se crea, y la pantalla ofrece guardarla pendiente. */
-class StockInsuficiente extends Error {}
 
 const saleItemSchema = z.object({
   productId: z.string().min(1),
@@ -188,49 +182,9 @@ export async function POST(request: Request) {
     // La venta queda en pesos; la cotización se guarda para poder explicarla.
     const exchangeRate = (await getUsdRate())?.venta ?? null;
 
-    if (type === "CONSIGNMENT") {
-      const credit = await checkConsignmentCredit(contactId, total);
-      if (!credit.ok) {
-        return NextResponse.json(
-          { error: credit.error, code: credit.code, balance: credit.balance, limit: credit.limit },
-          { status: 400 }
-        );
-      }
-    }
-
-    // Productos con garantía que se quedaron sin rollo al confirmar.
-    let sinRollo: string[] = [];
-
-    const result = await prisma.$transaction(async (tx) => {
-      // Validate any traced units (rollos) being sold: must exist, belong to
-      // the right product, and not already be tied to another sale.
-      for (const item of items) {
-        if (!item.productUnitId) continue;
-        const unit = await tx.productUnit.findUnique({
-          where: { id: item.productUnitId },
-          select: { productId: true, saleItem: { select: { id: true } } },
-        });
-        if (!unit || unit.productId !== item.productId) {
-          throw new Error("La unidad seleccionada no corresponde a ese producto");
-        }
-        if (unit.saleItem) {
-          throw new Error("Esa unidad ya está vendida en otra venta");
-        }
-      }
-      for (const item of items) {
-        if (!item.sourceRollId) continue;
-        const rollo = await tx.warrantyRoll.findUnique({
-          where: { id: item.sourceRollId },
-          select: { productId: true, status: true },
-        });
-        if (!rollo || rollo.productId !== item.productId || rollo.status !== "OPEN") {
-          throw new Error("El rollo elegido para cortar no está abierto o no es de ese producto");
-        }
-      }
-
-      // Create sale with items
-      const sale = await tx.sale.create({
-        data: {
+    const { sale: result, contactType, sinRollo } = await prisma.$transaction((tx) =>
+      createSaleTx(tx, {
+        datos: {
           contactId,
           userId: session.user.id,
           type,
@@ -243,66 +197,27 @@ export async function POST(request: Request) {
           total,
           exchangeRate,
           notes,
-          items: {
-            // `resolved.lines` viene en el mismo orden que `items` — por indice y
-            // no por productId, porque una venta puede repetir el mismo producto
-            // en dos lineas (dos rollos trazados del mismo SKU, por ejemplo).
-            create: items.map((item, i) => ({
-              productId: item.productId,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              total: item.quantity * item.unitPrice,
-              productUnitId: item.productUnitId ?? null,
-              meters: item.meters ?? null,
-              sourceRollId: item.sourceRollId ?? null,
-              warrantiesPerCut: item.meters ? (item.warrantiesPerCut ?? 1) : null,
-              discountTagId: resolved.lines[i].discountTagId,
-              discountTagLabel: resolved.lines[i].discountTagLabel,
-              tagDiscount: resolved.lines[i].tagDiscount,
-            })),
-          },
         },
-        include: {
-          items: true,
-          contact: true,
-        },
-      });
-
-      // Auto-create remito
-      await tx.remito.create({
-        data: {
-          saleId: sale.id,
-        },
-      });
-
-      // Stock only moves and warranty rolls only get assigned when the sale is
-      // CONFIRMED (confirmSale() in src/lib/sales.ts). With `save` it stays
-      // PENDING and reserves nothing; with `confirm`/`deliver` it's confirmed
-      // here, and if stock is short the whole transaction rolls back — the
-      // sale isn't created at all.
-      if (action !== "save") {
-        try {
-          ({ sinRollo } = await confirmSale(tx, sale.id, session.user.id));
-        } catch (err) {
-          const message = err instanceof Error ? err.message : "";
-          if (message.startsWith("Stock insuficiente")) throw new StockInsuficiente(message);
-          throw err;
-        }
-        if (action === "deliver") {
-          await tx.sale.update({ where: { id: sale.id }, data: { status: "DELIVERED" } });
-        }
-      }
-
-      // Auto-convert lead to client
-      if (sale.contact.type === "LEAD") {
-        await tx.contact.update({
-          where: { id: contactId },
-          data: { type: "CLIENT" },
-        });
-      }
-
-      return sale;
-    });
+        // `resolved.lines` viene en el mismo orden que `items` — por indice y
+        // no por productId, porque una venta puede repetir el mismo producto
+        // en dos lineas (dos rollos trazados del mismo SKU, por ejemplo).
+        items: items.map((item, i) => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          total: item.quantity * item.unitPrice,
+          productUnitId: item.productUnitId ?? null,
+          meters: item.meters ?? null,
+          sourceRollId: item.sourceRollId ?? null,
+          warrantiesPerCut: item.meters ? (item.warrantiesPerCut ?? 1) : null,
+          discountTagId: resolved.lines[i].discountTagId,
+          discountTagLabel: resolved.lines[i].discountTagLabel,
+          tagDiscount: resolved.lines[i].tagDiscount,
+        })),
+        action,
+        credito: type === "CONSIGNMENT" ? total : undefined,
+      })
+    );
 
     const sale = await prisma.sale.findUnique({
       where: { id: result.id },
@@ -321,80 +236,39 @@ export async function POST(request: Request) {
     });
 
     const contactName = sale?.contact.company || `${sale?.contact.firstName} ${sale?.contact.lastName}`.trim() || "";
+    const operatorName = session.user.name || "Operador";
+    const wasConverted = contactType === "LEAD";
 
-    // Lo mismo que hace la confirmación desde la ficha (sales/[id]/route.ts),
-    // después del commit: el aviso a quien factura y el de venta sin rollo.
-    if (action !== "save" && requiresFactura) {
-      await avisarFacturaPendiente(result.id);
-    }
-    if (sinRollo.length > 0) {
-      await notifyAdmins({
-        type: "SALE_WITHOUT_ROLL",
-        title: "Una venta quedó sin rollo de garantía",
-        message:
+    await afterSaleCreated({
+      sale: result,
+      userId: session.user.id,
+      role: session.user.role as string,
+      contactName,
+      assignedTo: sale?.contact.assignedTo,
+      facturar: action !== "save" && requiresFactura,
+      convertido: wasConverted,
+      sinRollo,
+      textos: {
+        sinRollo:
           `La venta #${result.number} de "${contactName}" se confirmó, pero no había rollos libres de: ` +
           `${sinRollo.join(", ")}. El Cliente no va a ver esos rollos en su panel. ` +
           `Revisá que el stock de garantías esté cargado.`,
+        registro:
+          `Registró una venta a "${contactName}" por $${result.total}` +
+          (action === "deliver" ? " (confirmada y entregada)" : action === "confirm" ? " (confirmada)" : "") +
+          (resolved.overridden ? " — con el escalafón de descuento cambiado a mano" : ""),
         link: `/sales/${result.id}`,
-        email: true,
-      });
-    }
-
-    const operatorName = session.user.name || "Operador";
-    const wasConverted = result.contact.type === "LEAD";
-
-    // Portal notification for the client (no-op for LEAD contacts, but the
-    // conversion above already ran inside the same transaction, so this
-    // still fires correctly on a lead's first purchase).
-    await notifyNewPurchase(result.contactId, result.number, Number(result.total));
-
-    // Notify the contact's assigned user about the sale
-    if (sale?.contact.assignedTo) {
-      await sendNotification({
-        userId: sale.contact.assignedTo.id,
-        userEmail: sale.contact.assignedTo.email!,
-        userName: sale.contact.assignedTo.name,
-        type: "SALE_CREATED",
-        title: "Nueva venta registrada",
-        message: `Se registró una venta a <strong>${escapeHtml(contactName)}</strong> por $${sale.total}.`,
-        link: "/sales",
-      });
-    }
-
-    await logOperatorAction({
-      userId: session.user.id,
-      action: "SALE_CREATED",
-      entityType: "SALE",
-      entityId: result.id,
-      description:
-        `Registró una venta a "${contactName}" por $${result.total}` +
-        (action === "deliver" ? " (confirmada y entregada)" : action === "confirm" ? " (confirmada)" : "") +
-        (resolved.overridden ? " — con el escalafón de descuento cambiado a mano" : ""),
-      link: `/sales/${result.id}`,
+        sufijoConversion: "",
+        operador: `<strong>${escapeHtml(operatorName)}</strong> registró una venta a <strong>${escapeHtml(contactName)}</strong> por $${result.total}${wasConverted ? " (lead convertido a cliente)" : ""}.`,
+      },
     });
-
-    if (wasConverted) {
-      await logOperatorAction({
-        userId: session.user.id,
-        action: "LEAD_CONVERTED",
-        entityType: "CLIENT",
-        entityId: result.contactId,
-        description: `Convirtió "${contactName}" de lead a cliente`,
-        link: "/clients",
-      });
-    }
-
-    if (session.user.role === "OPERATOR") {
-      await notifyAdmins({
-        type: "SALE_CREATED",
-        title: "Nueva venta registrada",
-        message: `<strong>${escapeHtml(operatorName)}</strong> registró una venta a <strong>${escapeHtml(contactName)}</strong> por $${result.total}${wasConverted ? " (lead convertido a cliente)" : ""}.`,
-        link: "/sales",
-      });
-    }
 
     return NextResponse.json(sinRollo.length > 0 ? { ...sale, sinRollo } : sale, { status: 201 });
   } catch (error) {
+    if (error instanceof CreditoRechazado) {
+      const { error: motivo, code, balance, limit } = error.credito;
+      return NextResponse.json({ error: motivo, code, balance, limit }, { status: 400 });
+    }
     if (error instanceof StockInsuficiente) {
       return NextResponse.json({ error: error.message, code: "INSUFFICIENT_STOCK" }, { status: 409 });
     }

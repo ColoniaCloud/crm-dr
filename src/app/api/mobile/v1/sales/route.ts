@@ -8,10 +8,8 @@ import { precioDelCorteArs, precioDelCorteVale } from "@/lib/corte-precio";
 import { ensureUsdPrices } from "@/lib/usd-price-migration";
 import { requireMobileAuth } from "@/lib/mobile-auth";
 import { withMobileCors, mobileCorsPreflight } from "@/lib/mobile-cors";
-import { sendNotification, escapeHtml, logOperatorAction, notifyAdmins } from "@/lib/notifications";
-import { confirmSale } from "@/lib/sales";
-import { avisarFacturaPendiente } from "@/lib/factura-notify";
-import { notifyNewPurchase } from "@/lib/client-portal";
+import { escapeHtml } from "@/lib/notifications";
+import { createSaleTx, afterSaleCreated } from "@/lib/sale-create";
 import { resolveSaleDiscount } from "@/lib/discount-tags";
 import { getOperatorDiscountMaxPct } from "@/lib/discount-settings";
 import { validateBody } from "@/lib/api-validation";
@@ -231,35 +229,15 @@ export async function POST(request: Request) {
     const total = round2(subtotal - discount);
     const exchangeRate = rate;
 
-    // Productos con garantía que se quedaron sin rollo al confirmar.
-
-    let sinRollo: string[] = [];
-
-
-    const result = await prisma.$transaction(async (tx) => {
-      // Mismo chequeo que POST /api/sales: el rollo del que se corta tiene que
-      // ser de ese producto y estar abierto. Los metros que le quedan los
-      // controla cortarParaLinea al confirmar, con el rollo bloqueado.
-      for (const item of items) {
-        if (!item.sourceRollId) continue;
-        const rollo = await tx.warrantyRoll.findUnique({
-          where: { id: item.sourceRollId },
-          select: { productId: true, status: true },
-        });
-        if (!rollo || rollo.productId !== item.productId || rollo.status !== "OPEN") {
-          throw new Error("El rollo elegido para cortar no está abierto o no es de ese producto. Volvé a elegirlo.");
-        }
-      }
-
-      // If invoicing was requested and a tax id was captured on the spot,
-      // keep the contact's record up to date (same free-text `cuit` field
-      // the dashboard's sale form reads from/writes to).
-      if (requiresFactura && taxId) {
-        await tx.contact.update({ where: { id: contactId }, data: { cuit: taxId } });
-      }
-
-      const sale = await tx.sale.create({
-        data: {
+    // A point-of-sale transaction is final the moment it's entered — there's
+    // no "confirm later" step at a physical register, unlike the desktop
+    // CRM's PENDING sales. So this creates AND confirms in the same
+    // transaction, which is what actually moves stock and assigns the
+    // warranty roll. If stock is short, the whole sale fails to create
+    // (same behavior as before this change).
+    const { sale: result, contactType, sinRollo } = await prisma.$transaction((tx) =>
+      createSaleTx(tx, {
+        datos: {
           contactId,
           userId,
           requiresFactura,
@@ -271,73 +249,30 @@ export async function POST(request: Request) {
           total,
           exchangeRate,
           notes,
-          items: {
-            // Por indice, no por productId: el carrito puede repetir el mismo
-            // producto en dos lineas.
-            create: items.map((item, i) => ({
-              productId: item.productId,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              total: item.quantity * item.unitPrice,
-              meters: item.meters ?? null,
-              sourceRollId: item.sourceRollId ?? null,
-              warrantiesPerCut: item.meters ? (item.warrantiesPerCut ?? 1) : null,
-              discountTagId: resolved.lines[i].discountTagId,
-              discountTagLabel: resolved.lines[i].discountTagLabel,
-              tagDiscount: resolved.lines[i].tagDiscount,
-            })),
-          },
         },
-        include: { items: true, contact: true },
-      });
-
-      await tx.remito.create({ data: { saleId: sale.id } });
-
-      // A point-of-sale transaction is final the moment it's entered — there's
-      // no "confirm later" step at a physical register, unlike the desktop
-      // CRM's PENDING sales. So this creates AND confirms in the same
-      // transaction, which is what actually moves stock and assigns the
-      // warranty roll. If stock is short, the whole sale fails to create
-      // (same behavior as before this change).
-      const conf = await confirmSale(tx, sale.id, userId, " (app móvil)");
-      sinRollo = conf.sinRollo;
-
-      if (sale.contact.type === "LEAD") {
-        await tx.contact.update({ where: { id: contactId }, data: { type: "CLIENT" } });
-      }
-
-      return sale;
-    });
-
-    // Mismo aviso que en el CRM de escritorio: la venta se cerró, pero el
-
-    // Cliente no va a ver esos rollos en su panel.
-
-    if (sinRollo.length > 0) {
-
-      await notifyAdmins({
-
-        type: "SALE_WITHOUT_ROLL",
-
-        title: "Una venta quedó sin rollo de garantía",
-
-        message: `Una venta de la app móvil se confirmó sin rollos libres de: ${sinRollo.join(", ")}.`,
-
-        link: `/sales/${result.id}`,
-
-        email: true,
-
-      });
-
-    }
-
-
-    // La venta del POS nace confirmada, así que el recordatorio de facturación
-    // sale acá mismo. Después del commit y sin await que pueda tumbar la
-    // respuesta: `avisarFacturaPendiente` se traga lo suyo.
-    if (requiresFactura) {
-      await avisarFacturaPendiente(result.id);
-    }
+        // Por indice, no por productId: el carrito puede repetir el mismo
+        // producto en dos lineas.
+        items: items.map((item, i) => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          total: item.quantity * item.unitPrice,
+          meters: item.meters ?? null,
+          sourceRollId: item.sourceRollId ?? null,
+          warrantiesPerCut: item.meters ? (item.warrantiesPerCut ?? 1) : null,
+          discountTagId: resolved.lines[i].discountTagId,
+          discountTagLabel: resolved.lines[i].discountTagLabel,
+          tagDiscount: resolved.lines[i].tagDiscount,
+        })),
+        action: "confirm",
+        sufijoMovimiento: " (app móvil)",
+        mensajeRolloCerrado: "El rollo elegido para cortar no está abierto o no es de ese producto. Volvé a elegirlo.",
+        // If invoicing was requested and a tax id was captured on the spot,
+        // keep the contact's record up to date (same free-text `cuit` field
+        // the dashboard's sale form reads from/writes to).
+        cuit: requiresFactura ? taxId : undefined,
+      })
+    );
 
     const sale = await prisma.sale.findUnique({
       where: { id: result.id },
@@ -364,50 +299,27 @@ export async function POST(request: Request) {
 
     const contactName =
       sale?.contact.company || `${sale?.contact.firstName} ${sale?.contact.lastName}`.trim() || "";
-    const wasConverted = result.contact.type === "LEAD";
+    const wasConverted = contactType === "LEAD";
 
-    await notifyNewPurchase(result.contactId, result.number, Number(result.total));
-
-    if (sale?.contact.assignedTo) {
-      await sendNotification({
-        userId: sale.contact.assignedTo.id,
-        userEmail: sale.contact.assignedTo.email!,
-        userName: sale.contact.assignedTo.name,
-        type: "SALE_CREATED",
-        title: "Nueva venta registrada",
-        message: `Se registró una venta a <strong>${escapeHtml(contactName)}</strong> por $${sale.total}.`,
-        link: "/sales",
-      });
-    }
-
-    await logOperatorAction({
+    await afterSaleCreated({
+      sale: result,
       userId,
-      action: "SALE_CREATED",
-      entityType: "SALE",
-      entityId: result.id,
-      description: `Registró una venta a "${contactName}" por $${result.total} (app móvil)`,
-      link: "/sales",
-    });
-
-    if (wasConverted) {
-      await logOperatorAction({
-        userId,
-        action: "LEAD_CONVERTED",
-        entityType: "CLIENT",
-        entityId: result.contactId,
-        description: `Convirtió "${contactName}" de lead a cliente (app móvil)`,
-        link: "/clients",
-      });
-    }
-
-    if (role === "OPERATOR") {
-      await notifyAdmins({
-        type: "SALE_CREATED",
-        title: "Nueva venta registrada",
-        message: `<strong>${escapeHtml(operatorName)}</strong> registró una venta a <strong>${escapeHtml(contactName)}</strong> por $${result.total} desde la app móvil${wasConverted ? " (lead convertido a cliente)" : ""}.`,
+      role,
+      contactName,
+      assignedTo: sale?.contact.assignedTo,
+      // La venta del POS nace confirmada, así que el recordatorio de
+      // facturación sale acá mismo.
+      facturar: requiresFactura,
+      convertido: wasConverted,
+      sinRollo,
+      textos: {
+        sinRollo: `Una venta de la app móvil se confirmó sin rollos libres de: ${sinRollo.join(", ")}.`,
+        registro: `Registró una venta a "${contactName}" por $${result.total} (app móvil)`,
         link: "/sales",
-      });
-    }
+        sufijoConversion: " (app móvil)",
+        operador: `<strong>${escapeHtml(operatorName)}</strong> registró una venta a <strong>${escapeHtml(contactName)}</strong> por $${result.total} desde la app móvil${wasConverted ? " (lead convertido a cliente)" : ""}.`,
+      },
+    });
 
     return withMobileCors(NextResponse.json({ sale: serializeSaleDetail(sale!) }, { status: 201 }));
   } catch (error) {

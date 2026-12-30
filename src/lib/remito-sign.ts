@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { confirmSale } from "@/lib/sales";
+import { confirmSale, lockSaleAndProducts } from "@/lib/sales";
 import { notifyAdmins } from "@/lib/notifications";
 import { avisarFacturaPendiente } from "@/lib/factura-notify";
 import { transporter, FROM, isSmtpConfigured } from "@/lib/mailer";
@@ -102,7 +102,19 @@ export async function signRemito(input: SignRemitoInput): Promise<SignRemitoResu
   }
   if (image) validateImage(image);
 
+  // Lo único que se lee afuera es a qué venta y productos apunta el remito (no
+  // cambia), para poder bloquearlos antes de la primera lectura de la
+  // transacción. Ver lockSaleAndProducts.
+  const apunta = await prisma.remito.findUnique({
+    where: { id: input.remitoId },
+    select: { saleId: true, sale: { select: { items: { select: { productId: true } } } } },
+  });
+  if (!apunta) throw new FirmaRechazada("Remito no encontrado", 404);
+  const productIds = apunta.sale.items.map((i) => i.productId);
+
   return prisma.$transaction(async (tx) => {
+    await lockSaleAndProducts(tx, apunta.saleId, productIds);
+
     // Todo se relee adentro: entre que se abrió la página y se firmó, alguien
     // pudo confirmar, anular o firmar la venta.
     const remito = await tx.remito.findUnique({
@@ -121,7 +133,7 @@ export async function signRemito(input: SignRemitoInput): Promise<SignRemitoResu
       try {
         // Sin operador (firma online), el movimiento de stock queda a nombre de
         // quien hizo la venta.
-        ({ sinRollo } = await confirmSale(tx, remito.saleId, input.actorUserId ?? remito.sale.userId, sufijo));
+        ({ sinRollo } = await confirmSale(tx, remito.saleId, productIds, input.actorUserId ?? remito.sale.userId, sufijo));
       } catch (err) {
         // confirmSale tira con un mensaje para el operador (stock insuficiente).
         // Al cliente no le sirve: no puede hacer nada con eso.
