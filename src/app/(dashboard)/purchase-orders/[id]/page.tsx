@@ -362,7 +362,8 @@ export default function PurchaseOrderDetailPage() {
 
   const totalFOB = order.items.reduce((sum, i) => sum + Number(i.costFOB) * i.quantity, 0);
   const totalImportCostsARS = order.importCosts.reduce((sum, c) => sum + Number(c.amountARS), 0);
-  const exchangeRateNum = order.exchangeRate ? Number(order.exchangeRate) : 0;
+  // Una orden en pesos no se multiplica por el dólar.
+  const exchangeRateNum = order.currency === "ARS" ? 1 : order.exchangeRate ? Number(order.exchangeRate) : 0;
   const totalFOBinARS = totalFOB * exchangeRateNum;
   const totalLanded = totalFOBinARS + totalImportCostsARS;
 

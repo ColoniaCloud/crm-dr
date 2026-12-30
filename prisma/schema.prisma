@@ -663,8 +663,12 @@ model Product {
   /// Precio de venta por metro lineal (a todo el ancho del rollo), en dólares y
   /// final. Null = este producto no se vende fraccionado.
   meterPriceUsd  Decimal?        @db.Decimal(10, 2)
-  /// Costo landed, en PESOS (lo calcula la recepción de órdenes de compra).
-  cost           Decimal?        @db.Decimal(10, 2)
+  /// Costo landed en dólares: se carga en la ficha o lo calcula la recepción de
+  /// órdenes de compra. Solo lo ve SUPERADMIN (src/lib/money-visibility.ts).
+  costUsd        Decimal?        @db.Decimal(10, 2)
+  /// LEGADO: el costo en pesos de antes del 30/12/2026. Nadie lo lee salvo la
+  /// conversión a dólares (src/lib/usd-price-migration.ts); queda de respaldo.
+  legacyCostArs  Decimal?        @map("cost") @db.Decimal(10, 2)
   stock          Int             @default(0)
   minStock       Int             @default(0)
   sku            String?         @unique
@@ -3153,8 +3157,8 @@ model RecurringExpense {
 }
 
 /// Costo landed unitario (ARS) de una línea de venta **al confirmarse** — la
-/// foto de `Product.cost` en el momento en que salió la mercadería. Lo usa el
-/// balance de Control de gastos para el costo de lo vendido: `Product.cost` es
+/// foto de `Product.costUsd`, en pesos al dólar de esa venta. Lo usa el
+/// balance de Control de gastos para el costo de lo vendido: `Product.costUsd` es
 /// un promedio ponderado que se mueve con cada orden de compra recibida, y sin
 /// esta copia una venta de marzo se costearía con el promedio de hoy.
 ///

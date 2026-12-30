@@ -111,7 +111,7 @@ async function crearProductos() {
       update: {},
       create: {
         name: d.name, sku: d.sku, category: d.category, subcategory: d.subcategory, shade: d.shade,
-        brand: "KRISTALL", description: d.description, listPriceUsd: listUsdFromLegacyArs(d.price, 1650), cost: d.cost,
+        brand: "KRISTALL", description: d.description, listPriceUsd: listUsdFromLegacyArs(d.price, 1650), costUsd: listUsdFromLegacyArs(d.cost, 1650),
         stock: d.stock, minStock: d.minStock, width: d.width, length: d.length, active: true,
       },
     });

@@ -19,7 +19,8 @@
  *   creación, por `Sale.total` (ya incluye el IVA y el descuento).
  *   Las devoluciones del mes se restan a las ventas, y su costo al costo.
  * - Costo de lo vendido: `SaleItemCost.unitCost` (foto al confirmar). Las ventas
- *   anteriores a esa columna caen a `Product.cost` de hoy y se cuentan aparte
+ *   anteriores a esa columna caen a `Product.costUsd` de hoy, al dólar de la
+ *   venta (o al vigente si no lo tiene guardado), y se cuentan aparte
  *   como "estimadas" para que la pantalla avise.
  * - Cobros: `Payment.amount` por `paidAt` — el mismo criterio que la card de
  *   Cobros del dashboard.
@@ -29,6 +30,9 @@
 import { prisma } from "@/lib/prisma";
 import { periodRange } from "@/lib/dashboard-periods";
 import { expenseMonthlyShares, monthKeyOf, monthRange, round2, toARS } from "@/lib/expenses";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { costArs } from "@/lib/pricing";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
 
 export interface BalanceMonth {
   month: string;
@@ -53,7 +57,7 @@ export interface BalanceResult {
   categories: { id: string; name: string }[];
   /** Líneas de venta costeadas con el costo actual porque no tenían foto del costo. */
   estimatedCostLines: number;
-  /** Líneas de venta sin ningún costo conocido (ni foto ni Product.cost): costean 0. */
+  /** Líneas de venta sin ningún costo conocido (ni foto ni Product.costUsd): costean 0. */
   missingCostLines: number;
 }
 
@@ -83,11 +87,15 @@ export async function computeBalance(from: string, to: string): Promise<BalanceR
 
   let estimatedCostLines = 0;
   let missingCostLines = 0;
-  const lineCost = (unitCost: unknown, productCost: unknown, quantity: number) => {
+  await ensureUsdPrices();
+  const currentRate = (await getUsdRate())?.venta ?? null;
+  type Money = Parameters<typeof costArs>[0];
+  const lineCost = (unitCost: unknown, costUsd: Money, saleRate: Money, quantity: number) => {
     if (unitCost != null) return Number(unitCost) * quantity;
-    if (productCost != null) {
+    const estimated = costArs(costUsd, saleRate ?? currentRate);
+    if (estimated !== null) {
       estimatedCostLines++;
-      return Number(productCost) * quantity;
+      return estimated * quantity;
     }
     missingCostLines++;
     return 0;
@@ -102,7 +110,7 @@ export async function computeBalance(from: string, to: string): Promise<BalanceR
         exchangeRate: true,
         createdAt: true,
         items: {
-          select: { quantity: true, costSnapshot: { select: { unitCost: true } }, product: { select: { cost: true } } },
+          select: { quantity: true, costSnapshot: { select: { unitCost: true } }, product: { select: { costUsd: true } } },
         },
       },
     }),
@@ -117,7 +125,7 @@ export async function computeBalance(from: string, to: string): Promise<BalanceR
           select: {
             quantity: true,
             saleItem: { select: { costSnapshot: { select: { unitCost: true } } } },
-            product: { select: { cost: true } },
+            product: { select: { costUsd: true } },
           },
         },
       },
@@ -149,14 +157,14 @@ export async function computeBalance(from: string, to: string): Promise<BalanceR
     const row = inRange(monthKeyOf(s.createdAt));
     if (!row) continue;
     row.ventas += toARS(Number(s.total), s.currency, s.exchangeRate ? Number(s.exchangeRate) : null);
-    for (const it of s.items) row.costoVendido += lineCost(it.costSnapshot?.unitCost, it.product.cost, it.quantity);
+    for (const it of s.items) row.costoVendido += lineCost(it.costSnapshot?.unitCost, it.product.costUsd, s.exchangeRate, it.quantity);
   }
 
   for (const r of returns) {
     const row = inRange(monthKeyOf(r.createdAt));
     if (!row) continue;
     row.devoluciones += toARS(Number(r.total), r.currency, r.sale.exchangeRate ? Number(r.sale.exchangeRate) : null);
-    for (const it of r.items) row.costoVendido -= lineCost(it.saleItem.costSnapshot?.unitCost, it.product.cost, it.quantity);
+    for (const it of r.items) row.costoVendido -= lineCost(it.saleItem.costSnapshot?.unitCost, it.product.costUsd, r.sale.exchangeRate, it.quantity);
   }
 
   for (const p of payments) {

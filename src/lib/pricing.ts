@@ -37,6 +37,16 @@ export function usdToArs(usd: number | null, rate: number | null | undefined): n
   return Math.round(usd * rate);
 }
 
+/**
+ * El costo landed (se carga en dólares) en pesos, con centavos. Null si falta el
+ * costo o la cotización: nunca 0, que inflaría el margen.
+ */
+export function costArs(costUsd: Num, rate: Num): number | null {
+  const usd = positive(costUsd);
+  const r = positive(rate);
+  return usd === null || r === null ? null : round2(usd * r);
+}
+
 export interface ProductPrices {
   listPriceUsd?: Num;
   promoPriceUsd?: Num;
@@ -81,14 +91,16 @@ export function webPrices(p: ProductPrices): { usd: number; antes: number | null
  * los presupuestos y el POS. Null si no hay precio o cotización.
  */
 export function withPrices<
-  T extends ProductPrices & { legacyPriceArs?: unknown; legacyWebPriceArs?: unknown },
+  T extends ProductPrices & { costUsd?: Num; legacyPriceArs?: unknown; legacyWebPriceArs?: unknown; legacyCostArs?: unknown },
 >(product: T, rate: number | null) {
   // Las columnas viejas en pesos no salen: nadie las puede usar por error.
-  const { legacyPriceArs: _p, legacyWebPriceArs: _w, ...rest } = product;
+  const { legacyPriceArs: _p, legacyWebPriceArs: _w, legacyCostArs: _c, ...rest } = product;
   void _p;
   void _w;
+  void _c;
   return {
     ...rest,
+    ...("costUsd" in product && { costUsd: positive(product.costUsd) }),
     listPriceUsd: positive(product.listPriceUsd),
     promoPriceUsd: positive(product.promoPriceUsd),
     meterPriceUsd: positive(product.meterPriceUsd),
@@ -108,9 +120,9 @@ export function formatArs(n: number): string {
   return n.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
 }
 
-const PRICE_LABELS = { listPriceUsd: "El precio de lista", promoPriceUsd: "El precio promocional", meterPriceUsd: "El precio por metro" } as const;
+const PRICE_LABELS = { listPriceUsd: "El precio de lista", promoPriceUsd: "El precio promocional", meterPriceUsd: "El precio por metro", costUsd: "El costo landed" } as const;
 
-type ParsedPrices = { listPriceUsd?: number | null; promoPriceUsd?: number | null; meterPriceUsd?: number | null };
+type ParsedPrices = { listPriceUsd?: number | null; promoPriceUsd?: number | null; meterPriceUsd?: number | null; costUsd?: number | null };
 
 /**
  * Saca de un body los precios del producto y los deja listos para Prisma. Lo
@@ -121,9 +133,9 @@ export function parsePriceFields(
   actual: ProductPrices = {},
 ): { data: ParsedPrices; error: string | null } {
   // Nombres viejos (en pesos): una pestaña abierta de antes no puede pisar nada.
-  for (const viejo of ["price", "webPrice", "legacyPriceArs", "legacyWebPriceArs"]) delete body[viejo];
+  for (const viejo of ["price", "webPrice", "cost", "legacyPriceArs", "legacyWebPriceArs", "legacyCostArs"]) delete body[viejo];
   const data: ParsedPrices = {};
-  for (const key of ["listPriceUsd", "promoPriceUsd", "meterPriceUsd"] as const) {
+  for (const key of ["listPriceUsd", "promoPriceUsd", "meterPriceUsd", "costUsd"] as const) {
     if (!(key in body)) continue;
     const v = body[key];
     delete body[key];

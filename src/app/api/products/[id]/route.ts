@@ -81,7 +81,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const { discounts, priceTiers, warrantyConfig, ...productData } = body;
     // ADMIN no ve el costo, así que su formulario lo manda vacío: si se
     // guardara, borraría el costo real. Para quien no lo ve, no se toca.
-    if (!canSeeFactoryCost(session.user.role)) delete productData.cost;
+    if (!canSeeFactoryCost(session.user.role)) delete productData.costUsd;
 
     // Campos del catálogo de kristallfilm.com (lib/web-catalog.ts).
     const web = parseWebFields(productData);

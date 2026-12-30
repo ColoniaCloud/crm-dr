@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {}, prismaReal: {} }));
 
-import { chargePriceUsd, parsePriceFields, usdToArs, webPrices, withPrices } from "../pricing";
+import { chargePriceUsd, costArs, parsePriceFields, usdToArs, webPrices, withPrices } from "../pricing";
 import { fixedListUsd, listUsdFromLegacyArs } from "../usd-price-migration";
 
 describe("lo que se cobra", () => {
@@ -50,6 +50,26 @@ describe("withPrices", () => {
   it("sin cotización el precio en pesos es null, nunca 0", () => {
     expect(withPrices({ listPriceUsd: 100 }, null).price).toBeNull();
     expect(usdToArs(100, null)).toBeNull();
+  });
+});
+
+describe("costo landed en dólares", () => {
+  it("pasa a pesos con centavos; sin costo o sin cotización es null, nunca 0", () => {
+    expect(costArs("40.55", 1650)).toBe(66907.5);
+    expect(costArs(null, 1650)).toBeNull();
+    expect(costArs(40, null)).toBeNull();
+  });
+  it("se guarda en dólares y descarta el costo en pesos de una pestaña vieja", () => {
+    const body = { cost: 165000, legacyCostArs: 1, costUsd: "99.999" };
+    expect(parsePriceFields(body)).toEqual({ data: { costUsd: 100 }, error: null });
+    expect(body).toEqual({});
+    expect(parsePriceFields({ costUsd: null }).data).toEqual({ costUsd: null });
+    expect(parsePriceFields({ costUsd: -1 }).error).toBeTruthy();
+  });
+  it("sale como número y nunca con la columna vieja en pesos", () => {
+    expect(withPrices({ listPriceUsd: 100, costUsd: "40.5", legacyCostArs: 9 }, 1000)).toEqual({
+      listPriceUsd: 100, promoPriceUsd: null, meterPriceUsd: null, costUsd: 40.5, price: 100000, meterPrice: null,
+    });
   });
 });
 

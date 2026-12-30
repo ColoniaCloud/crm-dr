@@ -253,7 +253,7 @@ const TOOLS: Anthropic.Tool[] = [
       properties: {
         name: { type: "string" },
         price: { type: "number", description: "Precio de lista en dólares (USD), con IVA incluido." },
-        cost: { type: "number", description: "Costo landed en pesos (ARS)." },
+        cost: { type: "number", description: "Costo landed en dólares (USD)." },
         stock: { type: "number" },
         minStock: { type: "number" },
         category: { type: "string", enum: ["AUTOMOTIVE", "ARCHITECTURAL", "PPF", "OTROS"] },
@@ -1222,7 +1222,7 @@ async function respond(params: AssistantParams, onStep: (step: AssistantStep) =>
         data: {
           name: (input.name as string).trim(),
           listPriceUsd: Number(input.price) > 0 ? Number(input.price) : 0,
-          cost: input.cost != null ? Number(input.cost) : null,
+          costUsd: input.cost != null ? Number(input.cost) : null,
           stock: input.stock != null ? Number(input.stock) : 0,
           minStock: input.minStock != null ? Number(input.minStock) : 0,
           category: category as "AUTOMOTIVE" | "ARCHITECTURAL" | "PPF",

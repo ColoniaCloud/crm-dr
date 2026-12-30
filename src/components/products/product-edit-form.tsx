@@ -58,7 +58,7 @@ export interface ProductEditable {
   promoPriceUsd: number | null;
   /** Dólares por metro lineal. Null = no se vende por metro. */
   meterPriceUsd: number | null;
-  cost: number | null;
+  costUsd: number | null;
   description: string | null;
   imageUrl: string | null;
   webPublished: boolean;
@@ -134,7 +134,7 @@ const SHADE_OPTIONS = Array.from({ length: 20 }, (_, i) => {
 const EMPTY_STATE = {
   form: {
     name: "", category: "AUTOMOTIVE", subcategory: "", brand: "", sku: "", factoryCode: "", width: "", length: "",
-    shade: "", stock: "0", minStock: "0", listPriceUsd: "", promoPriceUsd: "", meterPriceUsd: "", cost: "", description: "", imageUrl: "",
+    shade: "", stock: "0", minStock: "0", listPriceUsd: "", promoPriceUsd: "", meterPriceUsd: "", costUsd: "", description: "", imageUrl: "",
     warrantyEnabled: false, rollWarrantyMonths: "24", installWarrantyMonths: "12", maxInstallations: "15",
     webPublished: false, webPriceAuto: true, webPriceUsd: "", webLine: "", webTier: "", technology: "",
     vlt: "", uvr: "", ir: "", thicknessValue: "", thicknessUnit: "", warrantyYears: "",
@@ -171,7 +171,7 @@ function buildInitialState(data: ProductEditable | null) {
     listPriceUsd: data.listPriceUsd != null ? String(data.listPriceUsd) : "",
     promoPriceUsd: data.promoPriceUsd != null ? String(data.promoPriceUsd) : "",
     meterPriceUsd: data.meterPriceUsd != null ? String(data.meterPriceUsd) : "",
-    cost: data.cost != null ? String(data.cost) : "",
+    costUsd: data.costUsd != null ? String(data.costUsd) : "",
     description: data.description ?? "",
     imageUrl: data.imageUrl ?? "",
     warrantyEnabled: !!data.warrantyConfig,
@@ -290,7 +290,7 @@ export function ProductEditForm({
           listPriceUsd: parseFloat(form.listPriceUsd) || 0,
           promoPriceUsd: form.promoPriceUsd ? parseFloat(form.promoPriceUsd) : null,
           meterPriceUsd: form.meterPriceUsd ? parseFloat(form.meterPriceUsd) : null,
-          cost: form.cost ? parseFloat(form.cost) : null,
+          costUsd: form.costUsd ? parseFloat(form.costUsd) : null,
           description: form.description || null,
           imageUrl: form.imageUrl || null,
           webPublished: form.webPublished,
@@ -608,10 +608,13 @@ export function ProductEditForm({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {canSeeCost && (
-                <div className="space-y-1">
-                  <Label>Costo landed (ARS)</Label>
-                  <Input type="number" step="0.01" min="0" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} placeholder="Opcional" />
-                </div>
+                <UsdPriceField
+                  id="costUsd"
+                  label="Costo landed"
+                  value={form.costUsd}
+                  onChange={(v) => setForm({ ...form, costUsd: v })}
+                  placeholder="Opcional"
+                />
               )}
             </div>
 

@@ -3,6 +3,7 @@ import { linkRollToSaleItem, releaseRollForSaleItem } from "@/lib/warranty";
 import { getSaleBalance, lockSale } from "@/lib/payments";
 import { toCents } from "@/lib/account-calc";
 import { cortarParaLinea } from "@/lib/rollo-cortes";
+import { costArs } from "@/lib/pricing";
 
 type Tx = Prisma.TransactionClient;
 
@@ -50,14 +51,16 @@ export async function confirmSale(
 
   for (const item of sale.items) {
     const product = await tx.product.findUnique({ where: { id: item.productId } });
+    // El costo está en dólares y la foto va en pesos, al mismo dólar que la venta.
+    const unitCost = costArs(product?.costUsd, sale.exchangeRate);
     // Venta por metro: no mueve el stock de rollos cerrados (eso pasó al abrir
     // el rollo). Se controla y se corta abajo, con los metros que le quedan.
     if (product && item.meters) {
       const largo = Number(product.length ?? 0);
       await tx.saleItemCost.upsert({
         where: { saleItemId: item.id },
-        create: { saleItemId: item.id, unitCost: costoDelCorte(product.cost, item.meters, largo) },
-        update: { unitCost: costoDelCorte(product.cost, item.meters, largo) },
+        create: { saleItemId: item.id, unitCost: costoDelCorte(unitCost, item.meters, largo) },
+        update: { unitCost: costoDelCorte(unitCost, item.meters, largo) },
       });
       continue;
     }
@@ -70,15 +73,15 @@ export async function confirmSale(
     const stockAfter = stockBefore - item.quantity;
     stock.set(item.productId, stockAfter);
     await tx.product.update({ where: { id: item.productId }, data: { stock: stockAfter } });
-    // Foto del costo al momento en que sale la mercadería: Product.cost es un
+    // Foto del costo al momento en que sale la mercadería: Product.costUsd es un
     // promedio que se mueve con cada OC recibida, y el balance de Control de
     // gastos necesita el costo de ESTA venta, no el de hoy. Va en su propia
     // tabla (SaleItemCost) para que no salga en los `items: true` de nadie.
     // Upsert: una venta que se anuló y se vuelve a confirmar saca la foto de nuevo.
     await tx.saleItemCost.upsert({
       where: { saleItemId: item.id },
-      create: { saleItemId: item.id, unitCost: product.cost },
-      update: { unitCost: product.cost },
+      create: { saleItemId: item.id, unitCost },
+      update: { unitCost },
     });
     await tx.stockMovement.create({
       data: {

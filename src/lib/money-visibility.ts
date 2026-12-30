@@ -9,7 +9,7 @@
  *    período" en el dashboard, la capa Ventas del gráfico, la suma de ventas que
  *    da el asistente. Lo cobrado y el saldo pendiente sí los ve: son el trabajo
  *    diario de cobranzas.
- * 2. **El costo de fábrica** — `Product.cost` (costo landed), los costos FOB y
+ * 2. **El costo de fábrica** — `Product.costUsd` (costo landed), los costos FOB y
  *    de importación de las órdenes de compra, y el margen que sale de ellos.
  *
  * Están en un solo archivo para que un endpoint nuevo pregunte acá y no repita
@@ -30,13 +30,13 @@ export function canSeeCollections(role: string | null | undefined): boolean {
 }
 
 /**
- * Saca `cost` de un producto (o de una lista) para quien no puede verlo.
- * Devuelve `cost: null` en vez de borrar la clave, para que las pantallas que
- * ya preguntan `product.cost != null` no muestren nada sin más cambios.
+ * Saca el costo de un producto para quien no puede verlo.
+ * Devuelve `costUsd: null` en vez de borrar la clave, para que las pantallas que
+ * ya preguntan `product.costUsd != null` no muestren nada sin más cambios.
  */
-export function hideFactoryCost<T extends { cost?: unknown }>(product: T, role: string | null | undefined): T {
+export function hideFactoryCost<T extends { costUsd?: unknown; legacyCostArs?: unknown }>(product: T, role: string | null | undefined): T {
   if (canSeeFactoryCost(role)) return product;
-  return { ...product, cost: null };
+  return { ...product, costUsd: null, legacyCostArs: null };
 }
 
 /**

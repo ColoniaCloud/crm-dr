@@ -9,6 +9,9 @@ import { createLogger } from "@/lib/logger";
 import { logOperatorAction } from "@/lib/notifications";
 import { ensureWarrantyRolls } from "@/lib/warranty";
 import { createProductUnits } from "@/lib/product-units";
+import { getUsdRate } from "@/lib/exchange-rate";
+import { ensureUsdPrices } from "@/lib/usd-price-migration";
+import { positive, round2 } from "@/lib/pricing";
 const log = createLogger("api/purchase-orders/[id]/receive");
 
 // POST /api/purchase-orders/[id]/receive
@@ -20,6 +23,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   try {
     const { id } = await params;
+    // El promedio de abajo parte del costo en dólares: que ya esté convertido.
+    await ensureUsdPrices();
 
     const order = await prisma.purchaseOrder.findUnique({
       where: { id },
@@ -36,6 +41,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: "Esta orden ya fue recibida" }, { status: 400 });
     }
 
+    // El costo del producto va en dólares y los gastos de importación están en
+    // pesos: sin tipo de cambio en la orden se usa el dólar BNA de hoy.
+    const exchangeRate = positive(order.exchangeRate) ?? (await getUsdRate())?.venta;
+    if (!exchangeRate) {
+      return NextResponse.json({ error: "Cargá el tipo de cambio de la orden antes de recibirla" }, { status: 400 });
+    }
+
     // Calculate total import costs and distribute pro-rata by FOB value
     const totalImportCostsARS = order.importCosts.reduce(
       (sum, c) => sum + Number(c.amountARS),
@@ -50,7 +62,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       // Update order status
       await tx.purchaseOrder.update({
         where: { id },
-        data: { status: "RECEIVED", receivedDate: new Date() },
+        data: { status: "RECEIVED", receivedDate: new Date(), exchangeRate },
       });
 
       for (const item of order.items) {
@@ -61,9 +73,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         const itemFOBTotal = Number(item.costFOB) * item.quantity;
         const proRataFactor = totalFOB > 0 ? itemFOBTotal / totalFOB : 0;
         const importCostShare = totalImportCostsARS * proRataFactor;
-        const exchangeRate = order.exchangeRate ? Number(order.exchangeRate) : 1;
-        const costLandedPerUnit =
-          (Number(item.costFOB) * exchangeRate + importCostShare / item.quantity);
+        // El FOB está en la moneda de la orden: una en pesos no se multiplica.
+        const fobARS = Number(item.costFOB) * (order.currency === "ARS" ? 1 : exchangeRate);
+        const costLandedPerUnit = fobARS + importCostShare / item.quantity;
+        const landedUsd = costLandedPerUnit / exchangeRate;
 
         // Update purchase order item with landed cost
         await tx.purchaseOrderItem.update({
@@ -73,21 +86,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
         // Weighted-average cost: blend what's already in stock with what's
         // arriving now, instead of letting the newest purchase silently
-        // overwrite Product.cost. If there's no prior stock (or no cost was
+        // overwrite Product.costUsd. If there's no prior stock (or no cost was
         // ever recorded), the new landed cost stands on its own — nothing to
         // average against yet.
-        const previousCost = item.product.cost ? Number(item.product.cost) : null;
+        const previousCost = positive(item.product.costUsd);
         const newAverageCost =
           stockBefore > 0 && previousCost !== null
-            ? (stockBefore * previousCost + item.quantity * costLandedPerUnit) / stockAfter
-            : costLandedPerUnit;
+            ? (stockBefore * previousCost + item.quantity * landedUsd) / stockAfter
+            : landedUsd;
 
         // Update product stock and cost
         await tx.product.update({
           where: { id: item.productId },
           data: {
             stock: stockAfter,
-            cost: newAverageCost,
+            costUsd: round2(newAverageCost),
           },
         });
 

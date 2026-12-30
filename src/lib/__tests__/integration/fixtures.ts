@@ -44,7 +44,7 @@ export async function contacto(data: Record<string, unknown> = {}) {
 
 export async function producto(stock: number, data: Record<string, unknown> = {}) {
   return prisma.product.create({
-    data: { name: `Lámina ${sufijo()}`, category: "AUTOMOTIVE", stock, listPriceUsd: 100, cost: 40_000, ...data },
+    data: { name: `Lámina ${sufijo()}`, category: "AUTOMOTIVE", stock, listPriceUsd: 100, costUsd: 40, ...data },
   });
 }
 

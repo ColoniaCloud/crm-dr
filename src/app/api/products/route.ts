@@ -86,7 +86,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { discounts, priceTiers, warrantyConfig, ...productData } = body;
     // Quien no ve el costo de fábrica tampoco lo carga.
-    if (!canSeeFactoryCost(session.user.role)) delete productData.cost;
+    if (!canSeeFactoryCost(session.user.role)) delete productData.costUsd;
     // Se publica en la web desde la ficha, una vez que tiene SKU, marca y línea.
     delete productData.webPublished;
     const web = parseWebFields(productData);

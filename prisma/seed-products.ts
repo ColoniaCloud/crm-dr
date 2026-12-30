@@ -55,7 +55,7 @@ async function main() {
         subcategory: p.subcategory,
         shade: p.shade,
         listPriceUsd: 300,
-        cost: 150,
+        costUsd: 150,
         stock: 0,
         minStock: 5,
         imageUrl,

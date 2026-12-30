@@ -75,7 +75,7 @@ type ContactFields = {
 type ProductFields = {
   name: string;
   listPriceUsd: number;
-  cost: number | null;
+  costUsd: number | null;
   stock: number;
   minStock: number;
   category: ProductCategory;
@@ -250,12 +250,12 @@ async function planProduct(input: Input, user: AssistantUser): Promise<Plan> {
   if (!CATEGORIES[category]) return { ask: "¿De qué categoría es el producto: automotriz, arquitectura o PPF?" };
   if (![stock, minStock].every((n) => Number.isInteger(n) && n >= 0)) return { ask: "El stock tiene que ser un número entero, de cero para arriba." };
   if (cost !== null && !canSeeFactoryCost(user.role)) return { ask: "Tu usuario no puede cargar el costo. Pedímelo de nuevo sin ese dato." };
-  if (cost !== null && !(cost >= 0)) return { ask: "El costo tiene que ser un número, en pesos." };
+  if (cost !== null && !(cost >= 0)) return { ask: "El costo tiene que ser un número, en dólares." };
 
   const fields: ProductFields = {
     name,
     listPriceUsd: round2(price),
-    cost: cost === null ? null : round2(cost),
+    costUsd: cost === null ? null : round2(cost),
     stock,
     minStock,
     category,
@@ -270,7 +270,7 @@ async function planProduct(input: Input, user: AssistantUser): Promise<Plan> {
     summary: summary("Crear un producto", [
       ["Nombre", name],
       ["Precio de lista", `${formatUsd(fields.listPriceUsd)}, IVA incluido`],
-      ["Costo", fields.cost === null ? null : `${pesos(fields.cost)} en pesos`],
+      ["Costo", fields.costUsd === null ? null : formatUsd(fields.costUsd)],
       ["Stock inicial", String(stock)],
       ["Stock mínimo", String(minStock)],
       ["Categoría", CATEGORIES[category]],

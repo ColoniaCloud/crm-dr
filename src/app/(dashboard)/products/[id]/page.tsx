@@ -25,8 +25,7 @@ import {
 import {
   ArrowLeft, Package, Plus, Send, QrCode, Pencil, Layers, Tag, Info, AlertTriangle,
 } from "@/components/icons";
-import { activePromoUsd, chargePriceUsd, formatArs, formatUsd } from "@/lib/pricing";
-import { useCurrency } from "@/contexts/currency-context";
+import { activePromoUsd, chargePriceUsd, formatArs, formatUsd, round2 } from "@/lib/pricing";
 
 const CATEGORY_LABEL: Record<string, string> = {
   AUTOMOTIVE: "Automotriz",
@@ -94,7 +93,7 @@ interface ProductDetail {
   /** Por metro lineal: dólares y pesos de hoy. Null = no se vende por metro. */
   meterPriceUsd: number | null;
   meterPrice: number | null;
-  cost: number | null;
+  costUsd: number | null;
   description: string | null;
   imageUrl: string | null;
   active: boolean;
@@ -118,7 +117,6 @@ interface ProductDetail {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function ProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { format: formatCurrency } = useCurrency();
   const { data: session } = useSession();
   // Costo landed y margen: solo SUPERADMIN (lib/money-visibility.ts).
   const canSeeCost = canSeeFactoryCost(session?.user?.role);
@@ -216,8 +214,9 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
 
   const lowStock = product.stock <= product.minStock;
   const promoUsd = activePromoUsd(product);
-  const margin = canSeeCost && product.cost != null && product.price != null && product.price > 0
-    ? { pct: ((product.price - product.cost) / product.price) * 100, abs: product.price - product.cost }
+  const chargeUsd = chargePriceUsd(product);
+  const margin = canSeeCost && product.costUsd != null && chargeUsd !== null
+    ? { pct: ((chargeUsd - product.costUsd) / chargeUsd) * 100, abs: round2(chargeUsd - product.costUsd) }
     : null;
   const rollSize = Number(product.width) > 0 && Number(product.length) > 0
     ? `${Number(product.length).toLocaleString("es-AR", { maximumFractionDigits: 2 })} m × ${Number(product.width).toLocaleString("es-AR", { maximumFractionDigits: 2 })} m`
@@ -314,13 +313,13 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 <span className={lowStock ? "font-semibold text-destructive" : ""}>{product.stock}</span>
                 <span className="ml-1 font-normal text-muted-foreground">/ {product.minStock} mín.</span>
               </DataRow>
-              {canSeeCost && product.cost != null && (
-                <DataRow label="Costo landed">{formatCurrency(product.cost)}</DataRow>
+              {canSeeCost && product.costUsd != null && (
+                <DataRow label="Costo landed">{formatUsd(product.costUsd)}</DataRow>
               )}
               {margin && (
                 <DataRow label="Margen">
                   <span className="text-emerald-600 dark:text-emerald-400">{margin.pct.toFixed(1)}%</span>
-                  <span className="ml-1 font-normal text-muted-foreground">({formatCurrency(margin.abs)})</span>
+                  <span className="ml-1 font-normal text-muted-foreground">({formatUsd(margin.abs)})</span>
                 </DataRow>
               )}
             </dl>

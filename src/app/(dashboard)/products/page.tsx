@@ -110,7 +110,7 @@ interface Product {
   price: number | null;
   listPriceUsd: number | null;
   promoPriceUsd: number | null;
-  cost: number | null;
+  costUsd: number | null;
   description: string | null;
   imageUrl: string | null;
   active: boolean;

@@ -91,10 +91,42 @@ async function resetManualWebPrices(): Promise<void> {
   });
 }
 
+const COST_KEY = "migration.usd-costs";
+
+/**
+ * Pasa a dólares, una sola vez por base, los costos landed cargados en pesos
+ * (30/12/2026). Va con marca y no fila por fila: así, borrar después el costo de
+ * un producto no se lo vuelve a poner. Devuelve false si falta la cotización.
+ */
+async function convertCosts(): Promise<boolean> {
+  if (await prisma.setting.findUnique({ where: { key: COST_KEY } })) return true;
+  const products = await prisma.product.findMany({
+    where: { costUsd: null, legacyCostArs: { gt: 0 } },
+    select: { id: true, legacyCostArs: true },
+  });
+  const rate = products.length > 0 ? (await getUsdRate())?.venta : null;
+  if (products.length > 0 && !rate) return false;
+  await prisma.$transaction(async (tx) => {
+    // Primero la marca: si dos corren a la vez, la segunda choca acá y no repite.
+    await tx.setting.create({
+      data: { key: COST_KEY, value: JSON.stringify({ at: new Date().toISOString(), rate, products: products.length }) },
+    });
+    for (const p of products) {
+      await tx.product.updateMany({
+        where: { id: p.id, costUsd: null },
+        data: { costUsd: listUsdFromLegacyArs(Number(p.legacyCostArs), rate!) },
+      });
+    }
+  });
+  log.info({ rate, products: products.length }, "Costos pasados a dólares");
+  return true;
+}
+
 async function convert(): Promise<void> {
   // Antes de convertir: así solo alcanza a lo que convirtió la versión anterior.
   await fixFirstConversion();
   await resetManualWebPrices();
+  if (!(await convertCosts())) return;
   const [products, tiers, discounts] = await Promise.all([
     prisma.product.findMany({
       where: { listPriceUsd: null, legacyPriceArs: { gt: 0 }, promoPriceUsd: null, webPriceUsd: null },
