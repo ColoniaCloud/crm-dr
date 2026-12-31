@@ -387,11 +387,24 @@ export async function DELETE(
       include: {
         contact: { select: { firstName: true, lastName: true, company: true } },
         items: { select: { productId: true } },
+        returns: { select: { number: true }, orderBy: { number: "asc" } },
       },
     });
 
     if (!sale) {
       return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
+    }
+
+    // Las devoluciones ya movieron stock y cuenta corriente: borrar la venta las
+    // dejaría sin respaldo. La base también lo frena, pero con un error técnico.
+    if (sale.returns.length > 0) {
+      const lista = sale.returns.map((r) => `#${r.number}`).join(", ");
+      return NextResponse.json(
+        {
+          error: `La venta #${sale.number} no se puede eliminar porque tiene devoluciones cargadas (${lista}). Tiene que quedar en el historial.`,
+        },
+        { status: 400 }
+      );
     }
 
     await prisma.$transaction(async (tx) => {

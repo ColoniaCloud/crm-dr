@@ -275,5 +275,28 @@ export async function restoreSaleStock(
     await releaseRollForSaleItem(tx, item.id);
   }
 
+  // La cuenta corriente deja de contar una venta anulada, pero la nota de crédito
+  // de sus devoluciones seguía restando: el cliente quedaba con saldo a favor por
+  // una deuda que ya no existe. Se compensa con otro movimiento, sin borrar nada.
+  // Las devoluciones en efectivo no hacen falta: su nota de crédito ya se
+  // compensa con el REFUND que se cargó junto con ella.
+  const acreditadas = await tx.saleReturn.findMany({
+    where: { saleId, refund: "CREDIT_NOTE" },
+    select: { number: true, total: true, currency: true },
+    orderBy: { number: "asc" },
+  });
+  for (const d of acreditadas) {
+    await tx.accountAdjustment.create({
+      data: {
+        contactId: sale.contactId,
+        type: "DEBIT_NOTE",
+        amount: d.total,
+        currency: d.currency,
+        description: `Se anula la nota de crédito de la devolución #${d.number}: la venta #${sale.number} se anuló`,
+        createdById: userId,
+      },
+    });
+  }
+
   return { ok: true };
 }

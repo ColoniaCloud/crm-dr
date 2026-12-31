@@ -2,7 +2,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { DELETE as eliminarVenta } from "@/app/api/sales/[id]/route";
 import { createSaleReturn } from "@/lib/returns";
-import { conGarantia, contacto, linea, post, producto, sesion, stockDe, usuario } from "./fixtures";
+import { getClientAccount } from "@/lib/account";
+import { PRECIO, conGarantia, contacto, linea, post, producto, sesion, stockDe, usuario } from "./fixtures";
 
 /** Lo que las otras dos suites no tocan: rollos de garantía, cortes y eliminar una venta. */
 let admin: Awaited<ReturnType<typeof usuario>>;
@@ -74,17 +75,23 @@ describe("rollos de garantía", () => {
 });
 
 describe("anular una venta con devoluciones", () => {
-  const devolver = (saleId: string, saleItemId: string, quantity: number) =>
+  const devolver = (
+    saleId: string,
+    saleItemId: string,
+    quantity: number,
+    refund: "CREDIT_NOTE" | "CASH" = "CREDIT_NOTE"
+  ) =>
     prisma.$transaction((tx) =>
-      createSaleReturn(tx, { saleId, userId: admin.id, refund: "CREDIT_NOTE", items: [{ saleItemId, quantity }] })
+      createSaleReturn(tx, { saleId, userId: admin.id, refund, items: [{ saleItemId, quantity }] })
     );
+  const saldo = async (contactId: string) => (await getClientAccount(contactId)).summary.balance;
   const vender = async (stock: number, cantidad: number) => {
     const p = await producto(stock);
     await conGarantia(p.id, stock);
     const c = await contacto();
     const v = await post.venta({ contactId: c.id, items: [linea(p.id, cantidad)], action: "confirm" });
     const item = await prisma.saleItem.findFirstOrThrow({ where: { saleId: v.body.id } });
-    return { p, saleId: v.body.id as string, itemId: item.id };
+    return { p, c, saleId: v.body.id as string, itemId: item.id };
   };
 
   it.each([
@@ -92,7 +99,7 @@ describe("anular una venta con devoluciones", () => {
     ["en dos veces", 2],
     ["todo", 3],
   ])("devuelta %s: al anular vuelve solo lo que faltaba", async (_nombre, veces) => {
-    const { p, saleId, itemId } = await vender(5, 3);
+    const { p, c, saleId, itemId } = await vender(5, 3);
     for (let i = 0; i < veces; i++) expect((await devolver(saleId, itemId, 1)).ok).toBe(true);
     expect(await stockDe(p.id)).toBe(2 + veces);
     expect((await post.estado(saleId, "CANCELLED")).status).toBe(200);
@@ -100,15 +107,42 @@ describe("anular una venta con devoluciones", () => {
     expect(await vendidos(p.id)).toHaveLength(0);
     const movs = await prisma.stockMovement.findMany({ where: { productId: p.id, type: "DEVOLUCION" } });
     expect(movs.reduce((suma, m) => suma + m.quantity, 0)).toBe(3);
+    expect(await saldo(c.id)).toBe(0);
+  });
+
+  it("con efectivo reintegrado y nota de crédito mezclados, la cuenta queda en cero", async () => {
+    const { p, c, saleId, itemId } = await vender(5, 3);
+    await prisma.payment.create({
+      data: { saleId, contactId: c.id, amount: PRECIO, method: "CASH" },
+    });
+    expect((await devolver(saleId, itemId, 1, "CASH")).ok).toBe(true);
+    expect((await devolver(saleId, itemId, 1)).ok).toBe(true);
+    expect(await saldo(c.id)).toBe(PRECIO);
+    expect((await post.estado(saleId, "CANCELLED")).status).toBe(200);
+    expect(await saldo(c.id)).toBe(0);
+    expect(await stockDe(p.id)).toBe(5);
+  });
+
+  it("no se puede eliminar, lo explica, y no toca nada", async () => {
+    const { p, c, saleId, itemId } = await vender(5, 2);
+    await devolver(saleId, itemId, 1);
+    const res = (await eliminarVenta(new Request("http://localhost/prueba", { method: "DELETE" }), {
+      params: Promise.resolve({ id: saleId }),
+    }))!;
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("devoluciones cargadas");
+    expect(await stockDe(p.id)).toBe(4);
+    expect(await saldo(c.id)).toBe(PRECIO);
   });
 
   it("devolver y anular a la vez nunca suma de más", async () => {
     for (let i = 0; i < 8; i++) {
-      const { p, saleId, itemId } = await vender(5, 2);
+      const { p, c, saleId, itemId } = await vender(5, 2);
       await Promise.allSettled([devolver(saleId, itemId, 1), post.estado(saleId, "CANCELLED")]);
       const venta = await prisma.sale.findUniqueOrThrow({ where: { id: saleId } });
       const devueltas = await prisma.saleReturnItem.count({ where: { saleItemId: itemId } });
       expect(await stockDe(p.id)).toBe(venta.status === "CANCELLED" ? 5 : 3 + devueltas);
+      expect(await saldo(c.id)).toBe(venta.status === "CANCELLED" ? 0 : (2 - devueltas) * PRECIO);
     }
   });
 });
