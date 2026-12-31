@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { DELETE as eliminarVenta } from "@/app/api/sales/[id]/route";
+import { createSaleReturn } from "@/lib/returns";
 import { conGarantia, contacto, linea, post, producto, sesion, stockDe, usuario } from "./fixtures";
 
 /** Lo que las otras dos suites no tocan: rollos de garantía, cortes y eliminar una venta. */
@@ -69,6 +70,46 @@ describe("rollos de garantía", () => {
     expect(await stockDe(p.id)).toBe(5);
     expect(await vendidos(p.id)).toHaveLength(0);
     expect(await prisma.stockMovement.count({ where: { productId: p.id, type: "DEVOLUCION" } })).toBe(1);
+  });
+});
+
+describe("anular una venta con devoluciones", () => {
+  const devolver = (saleId: string, saleItemId: string, quantity: number) =>
+    prisma.$transaction((tx) =>
+      createSaleReturn(tx, { saleId, userId: admin.id, refund: "CREDIT_NOTE", items: [{ saleItemId, quantity }] })
+    );
+  const vender = async (stock: number, cantidad: number) => {
+    const p = await producto(stock);
+    await conGarantia(p.id, stock);
+    const c = await contacto();
+    const v = await post.venta({ contactId: c.id, items: [linea(p.id, cantidad)], action: "confirm" });
+    const item = await prisma.saleItem.findFirstOrThrow({ where: { saleId: v.body.id } });
+    return { p, saleId: v.body.id as string, itemId: item.id };
+  };
+
+  it.each([
+    ["una parte", 1],
+    ["en dos veces", 2],
+    ["todo", 3],
+  ])("devuelta %s: al anular vuelve solo lo que faltaba", async (_nombre, veces) => {
+    const { p, saleId, itemId } = await vender(5, 3);
+    for (let i = 0; i < veces; i++) expect((await devolver(saleId, itemId, 1)).ok).toBe(true);
+    expect(await stockDe(p.id)).toBe(2 + veces);
+    expect((await post.estado(saleId, "CANCELLED")).status).toBe(200);
+    expect(await stockDe(p.id)).toBe(5);
+    expect(await vendidos(p.id)).toHaveLength(0);
+    const movs = await prisma.stockMovement.findMany({ where: { productId: p.id, type: "DEVOLUCION" } });
+    expect(movs.reduce((suma, m) => suma + m.quantity, 0)).toBe(3);
+  });
+
+  it("devolver y anular a la vez nunca suma de más", async () => {
+    for (let i = 0; i < 8; i++) {
+      const { p, saleId, itemId } = await vender(5, 2);
+      await Promise.allSettled([devolver(saleId, itemId, 1), post.estado(saleId, "CANCELLED")]);
+      const venta = await prisma.sale.findUniqueOrThrow({ where: { id: saleId } });
+      const devueltas = await prisma.saleReturnItem.count({ where: { saleItemId: itemId } });
+      expect(await stockDe(p.id)).toBe(venta.status === "CANCELLED" ? 5 : 3 + devueltas);
+    }
   });
 });
 

@@ -3,6 +3,7 @@ import { linkRollToSaleItem, releaseRollForSaleItem } from "@/lib/warranty";
 import { getSaleBalance, lockSale } from "@/lib/payments";
 import { toCents } from "@/lib/account-calc";
 import { cortarParaLinea } from "@/lib/rollo-cortes";
+import { getReturnedQuantities } from "@/lib/returns";
 import { costArs } from "@/lib/pricing";
 
 type Tx = Prisma.TransactionClient;
@@ -240,19 +241,26 @@ export async function restoreSaleStock(
   // después una venta anulada lo sumaba por segunda vez.
   if (sale.status === "PENDING" || sale.status === "CANCELLED") return { ok: true };
 
+  // Lo que el cliente ya devolvió volvió al stock con su devolución: acá vuelve
+  // solo el resto. Se lee con la venta ya bloqueada, así que una devolución
+  // simultánea o ya está contada o encuentra la venta anulada.
+  const devueltas = await getReturnedQuantities(tx, saleId);
+
   for (const item of sale.items) {
+    const cantidad = item.quantity - (devueltas.get(item.id) ?? 0);
+    if (cantidad <= 0) continue;
     const product = await tx.product.findUnique({ where: { id: item.productId } });
     // Por metro: los cortes se borran abajo y los metros vuelven al rollo abierto.
     const stockBefore = stock.get(item.productId);
     if (!product || stockBefore === undefined || item.meters) continue;
-    const stockAfter = stockBefore + item.quantity;
+    const stockAfter = stockBefore + cantidad;
     stock.set(item.productId, stockAfter);
     await tx.product.update({ where: { id: item.productId }, data: { stock: stockAfter } });
     await tx.stockMovement.create({
       data: {
         productId: item.productId,
         type: "DEVOLUCION",
-        quantity: item.quantity,
+        quantity: cantidad,
         stockBefore,
         stockAfter,
         referenceId: saleId,
